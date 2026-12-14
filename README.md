@@ -16,6 +16,13 @@ explained.
   the exact curve.
   An exact-input swap can be given a minimum output, and an exact-output swap a maximum input; outside it the swap is
   refused and the pool left unchanged.
+- **Concentrated-liquidity pool** (`dexlab/amm/clmm.py`, math in `dexlab/amm/clmath.py`): liquidity providers place
+  positions on tick ranges (tick `t` is the price 1.0001^t). Prices are square roots in 64.96 fixed point. A swap walks
+  from tick to tick, adding or removing each crossed tick's liquidity. Fees are tracked as fee growth per unit of
+  liquidity, so each position earns its share of every step it was active in. Positions can be minted, burned and
+  collected. Every amount is one integer division rounded in the pool's favour: deposits and swap inputs up,
+  withdrawals, outputs and fees owed down. Swaps fix the input, with a minimum output; one that would run past the end
+  of the tick range is refused.
 - **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
   a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
   slot.
@@ -24,10 +31,12 @@ explained.
   landing slot and status. A summary goes to stdout. A run is set by flags or by a JSON config (`--config`), which can
   also set the priority-fee range, a window of surging demand and bids (a fee spike), and a liquidity provider
   withdrawing a share of both reserves every slot (a drain). Trades are sized from the pool's current reserves, or
-  from its starting reserves so traders keep their size while a pool drains.
-- **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): five named runs (calm, volatile,
-  liquidity drain, priority-fee spike, congested chain), each with its config, fills CSV and summary saved as golden
-  outputs. `data/README.md` lists each seed and how to replay it.
+  from its starting reserves so traders keep their size while a pool drains. A run uses either pool (`--pool
+  constant_product` or `--pool concentrated`). The concentrated pool starts at the same price with a full-range
+  position and four nested ranges: 1.5 times the depth at the price, using fewer tokens.
+- **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): six named runs (calm, volatile,
+  liquidity drain, priority-fee spike, congested chain, and the default market on a concentrated pool), each with its
+  config, fills CSV and summary saved as golden outputs. `data/README.md` lists each seed and how to replay it.
 - **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
   gives the same CSV byte for byte.
 
@@ -42,6 +51,15 @@ explained.
   pools and on tiny ones where rounding matters most. With hypothesis installed, it also searches 500 generated cases,
   deterministically (`derandomize=True`).
 - `k` never falls over 5,000 random swaps, and a round trip (X to Y and back) never returns more than was paid.
+- Concentrated liquidity, against exact references (`tests/test_clmath.py`, `tests/test_clmm.py`):
+  - tick prices are the exact root to within one unit of 2^-96, and strictly increase;
+  - every amount and price formula rounds the right way, and swap steps never overpay or overshoot;
+  - on 10,000 generated positions, deposits and withdrawals are the exact amounts rounded up and down;
+  - in every swap step, the active liquidity is exactly that of the positions covering the price (tick crossing);
+  - every position's fees equal its exact share of each step's fee, less under 2 units, and never more in total;
+  - swap output never beats an exact walk of the same swap, and is within a few units of input of it;
+  - quotes match swaps and change nothing, no sequence of swaps gains value, and every position can always withdraw.
+- Either pool runs through the simulator and CLI, deterministically.
 - Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
   and refuses any other fee.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
@@ -57,11 +75,13 @@ explained.
 
 ```bash
 python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
+python3 -m dexlab run --seed 1 --slots 500 --traders 40 --pool concentrated --out fills.csv
 python3 -m dexlab run --config my_config.json --out fills.csv     # every SimConfig field, in JSON
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | python3 -m dexlab quote
 ```
 
-`landing_out` in the CSV is what the pool offered when the transaction landed. A `filled` transaction received it; a
+A concentrated-pool run can also record `failed_liquidity`: the swap would have run the price off the end of the tick
+range. `landing_out` in the CSV is what the pool offered when the transaction landed. A `filled` transaction received it; a
 `failed_min_out` one was refused because it was below `min_out`. `shortfall_bps` is how far `landing_out` fell below the
 quote, rounded half to even: positive is worse than quoted, negative means the pool moved in the trader's favour. The
 summary gives the mean shortfall of fills alone and of every landed transaction. The second is the honest one, because the
@@ -88,8 +108,6 @@ python -m pytest
 
 ## Roadmap
 
-2. Concentrated-liquidity pool: liquidity in price ranges with ticks, fee growth and positions, checked against the
-   published formulas.
 3. Bin-based pool: liquidity in discrete price bins with per-bin fees and a variable fee.
 4. Router: split one swap across several pools and multi-hop routes, checked against a brute-force optimum.
 5. Chain: a leader schedule, per-transaction compute requests, dropped transactions and deterministic replay of a whole

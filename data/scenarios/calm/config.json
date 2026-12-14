@@ -3,6 +3,7 @@
   "drain_bps_per_slot": 0,
   "fee_bps": 5,
   "max_trade_bps_of_reserve": 10,
+  "pool_type": "constant_product",
   "priority_fee_max": 10000,
   "reserve_x": 1000000000000,
   "reserve_y": 50000000000000,

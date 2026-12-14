@@ -45,6 +45,11 @@ SCENARIOS: dict[str, SimConfig] = {
         spike_start_slot=200, spike_end_slot=299,
         spike_submit_chance_per_mille=800, spike_priority_fee_max=200_000,
     ),
+    # The default market on a concentrated pool (dexlab.sim.concentrated_pool): 1.5x the depth at the price with fewer
+    # tokens, against the same traders as a constant-product pool would see.
+    "concentrated_liquidity": SimConfig(
+        seed=106, slots=500, traders=40, fee_bps=30, pool_type="concentrated",
+    ),
     # Half the compute per slot, more traders and a short time to live: many transactions never land.
     "congested_chain": SimConfig(
         seed=105, slots=500, traders=60, fee_bps=30,

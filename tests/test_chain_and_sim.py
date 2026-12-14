@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from math import isqrt
 from pathlib import Path
 
 from dexlab.chain import Chain, Tx
 from dexlab.rng import Rng
-from dexlab.sim import SimConfig, fills_csv, run, shortfall_bps, summary
+from dexlab.sim import SimConfig, concentrated_pool, fills_csv, run, shortfall_bps, sizing_reserves, summary
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -183,6 +184,52 @@ class ScenarioKnobs(unittest.TestCase):
         self.assertLess(late_minus_early(False), 0)  # sizes shrink with the pool
         # Fixed sizes: no trend in size (only sampling noise, well under 30% of the 2.5e9 mean)
         self.assertLess(abs(late_minus_early(True)), 750_000_000)
+
+
+class EitherPool(unittest.TestCase):
+    def test_the_concentrated_layout_is_deeper_at_the_price_with_fewer_tokens(self) -> None:
+        cfg = SimConfig(seed=1, slots=1, traders=1, pool_type="concentrated")
+        pool = concentrated_pool(cfg)
+        depth = isqrt(cfg.reserve_x * cfg.reserve_y)
+        self.assertEqual(pool.liquidity, depth // 2 + 4 * (depth // 4))  # every range covers the starting price
+        self.assertLess(pool.balance_x, cfg.reserve_x)
+        self.assertLess(pool.balance_y, cfg.reserve_y)
+        # Trades are sized from equal-value reserves: x * price is y, to rounding.
+        x, y = sizing_reserves(pool, cfg)
+        self.assertLess(abs(x * pool.sqrt_price**2 // 2**192 - y), y // 10**9)
+
+    def test_a_concentrated_run_is_deterministic_and_respects_every_minimum(self) -> None:
+        cfg = SimConfig(seed=9, slots=150, traders=12, pool_type="concentrated")
+        rows, pool = run(cfg)
+        self.assertEqual(fills_csv(rows), fills_csv(run(cfg)[0]))
+        filled = [r for r in rows if r["status"] == "filled"]
+        self.assertGreater(len(filled), 100)
+        for r in filled:
+            self.assertGreaterEqual(int(r["realized_out"]), int(r["min_out"]))
+        s = summary(rows, pool, 0)
+        self.assertNotIn("k_end", s)
+        self.assertEqual(s["tick_end"], pool.tick)
+
+    def test_the_cli_runs_either_pool_and_refuses_others(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = {}
+            for kind in ("constant_product", "concentrated"):
+                out = Path(tmp) / f"{kind}.csv"
+                cmd = [sys.executable, "-m", "dexlab", "run", "--seed", "3", "--slots", "60", "--traders", "8",
+                       "--pool", kind, "--out", str(out)]
+                subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+                outs[kind] = out.read_bytes()
+            self.assertNotEqual(outs["constant_product"], outs["concentrated"])
+            config = Path(tmp) / "c.json"
+            config.write_text(SimConfig(seed=3, slots=60, traders=8, pool_type="concentrated").to_json())
+            again = Path(tmp) / "again.csv"
+            cmd = [sys.executable, "-m", "dexlab", "run", "--config", str(config), "--out", str(again)]
+            subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+            self.assertEqual(again.read_bytes(), outs["concentrated"])
+            bad = [sys.executable, "-m", "dexlab", "run", "--seed", "1", "--slots", "1", "--traders", "1", "--pool", "x"]
+            self.assertNotEqual(subprocess.run(bad, cwd=ROOT, capture_output=True).returncode, 0)
+        with self.assertRaises(ValueError):
+            SimConfig(seed=1, slots=1, traders=1, pool_type="order_book")
 
 
 if __name__ == "__main__":

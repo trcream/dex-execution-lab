@@ -17,7 +17,13 @@ import json
 from fractions import Fraction
 from dataclasses import asdict, dataclass, fields
 
+from math import isqrt
+
 from dexlab.amm import ConstantProductPool, PoolError
+from dexlab.amm.clmath import MAX_TICK, MIN_TICK, Q96, TICK_SPACING, sqrt_price_from_reserves
+from dexlab.amm.clmm import ConcentratedPool, InsufficientLiquidity
+
+POOL_TYPES = ("constant_product", "concentrated")
 from dexlab.chain import Chain, Outcome, Tx
 from dexlab.rng import Rng
 
@@ -45,8 +51,11 @@ class SimConfig:
     Priority fees are drawn uniformly from [0, priority_fee_max]. From `spike_start_slot` to `spike_end_slot`
     (inclusive; -1 means no spike) demand surges: traders submit with `spike_submit_chance_per_mille` and bid up to
     `spike_priority_fee_max`. With `drain_bps_per_slot` above zero, a liquidity provider withdraws that share of both
-    reserves at the start of every slot. Trade sizes are a share of the pool's current reserve, or of its starting
-    reserve when `size_from_start_reserves` is set, so traders keep their size while the pool thins.
+    reserves at the start of every slot. Trade sizes are a share of the pool's current reserves (see `sizing_reserves`),
+    or of the starting reserves when `size_from_start_reserves` is set, so traders keep their size while the pool thins.
+
+    `pool_type` is "constant_product" (reserves `reserve_x` and `reserve_y`) or "concentrated" (the same starting price,
+    with the liquidity laid out by `concentrated_pool`).
     """
 
     seed: int
@@ -67,6 +76,7 @@ class SimConfig:
     spike_priority_fee_max: int = 10_000
     drain_bps_per_slot: int = 0
     size_from_start_reserves: bool = False
+    pool_type: str = "constant_product"
 
     def __post_init__(self) -> None:
         if self.seed < 0 or self.slots < 0 or self.traders < 0:
@@ -76,6 +86,8 @@ class SimConfig:
                 raise ValueError(f"{name} must be in [0, 1000]")
         if not 0 <= self.drain_bps_per_slot < 10_000:
             raise ValueError("drain_bps_per_slot must be in [0, 10000)")
+        if self.pool_type not in POOL_TYPES:
+            raise ValueError(f"pool_type must be one of {POOL_TYPES}")
         if self.priority_fee_max < 0 or self.spike_priority_fee_max < 0:
             raise ValueError("priority fee maxima must not be negative")
 
@@ -104,10 +116,54 @@ class Order:
     min_out: int
 
 
-def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
+Pool = ConstantProductPool | ConcentratedPool
+
+
+def concentrated_pool(cfg: SimConfig) -> ConcentratedPool:
+    """A concentrated pool at the price reserve_y / reserve_x, owned by one liquidity provider.
+
+    Half the depth (liquidity) of the matching constant-product pool sits on the full tick range, and four nested ranges
+    around the price (10, 40, 160 and 640 tick spacings each side) each add a quarter of it. At the price that is 1.5
+    times the constant-product depth, thinning to half far from it. At the 30 bps tier it takes about 82% of the
+    constant-product pool's tokens.
+    """
+    pool = ConcentratedPool(cfg.fee_bps, sqrt_price_from_reserves(cfg.reserve_x, cfg.reserve_y))
+    spacing = TICK_SPACING[cfg.fee_bps]
+    depth = isqrt(cfg.reserve_x * cfg.reserve_y)  # the constant-product pool's liquidity
+    full_lo, full_hi = -(-MIN_TICK // spacing) * spacing, MAX_TICK // spacing * spacing
+    pool.mint("lp", full_lo, full_hi, depth // 2)
+    center = pool.tick // spacing * spacing
+    for half_width in (10, 40, 160, 640):
+        lower = max(full_lo, center - half_width * spacing)
+        upper = min(full_hi, center + half_width * spacing)
+        pool.mint("lp", lower, upper, depth // 4)
+    return pool
+
+
+def sizing_reserves(pool: Pool, cfg: SimConfig) -> tuple[int, int]:
+    """The reserves trade sizes are a share of.
+
+    A constant-product pool's own reserves. For a concentrated pool, the reserves of the matching constant-product pool
+    at the current price (x = depth / sqrt(p), y = depth * sqrt(p)), not its token balances: once the price leaves a
+    range, that range holds one token only, and sizing from balances would push the price further the same way.
+    """
+    if isinstance(pool, ConstantProductPool):
+        return pool.reserve_x, pool.reserve_y
+    depth = isqrt(cfg.reserve_x * cfg.reserve_y)
+    return depth * Q96 // pool.sqrt_price, depth * pool.sqrt_price // Q96
+
+
+def make_pool(cfg: SimConfig) -> Pool:
+    if cfg.pool_type == "concentrated":
+        return concentrated_pool(cfg)
+    return ConstantProductPool(cfg.reserve_x, cfg.reserve_y, cfg.fee_bps)
+
+
+def run(cfg: SimConfig) -> tuple[list[dict[str, object]], Pool]:
     """Run the simulation and return one row per transaction plus the final pool."""
     rng = Rng(cfg.seed)
-    pool = ConstantProductPool(cfg.reserve_x, cfg.reserve_y, cfg.fee_bps)
+    pool = make_pool(cfg)
+    constant_product = isinstance(pool, ConstantProductPool)
     chain = Chain(compute_limit=cfg.compute_limit)
     results: dict[int, dict[str, object]] = {}
     next_id = 0
@@ -116,16 +172,20 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
         order: Order = tx.payload  # type: ignore[assignment]
         row = results[tx.tx_id]
         row["landing_slot"] = slot
-        offered = pool.quote_exact_in(order.amount_in, x_to_y=order.x_to_y)
+        try:
+            offered = pool.quote_exact_in(order.amount_in, x_to_y=order.x_to_y)
+        except InsufficientLiquidity:
+            row["status"] = "failed_liquidity"  # the price would run off the end of the tick range
+            return
         row["landing_out"] = offered
         row["shortfall_bps"] = shortfall_bps(order.quoted_out, offered)
-        k_before = pool.k
+        k_before = pool.k if constant_product else 0
         try:
             out = pool.swap_exact_in(order.amount_in, x_to_y=order.x_to_y, min_out=order.min_out)
         except PoolError:
             row["status"] = "failed_min_out"
             return
-        if pool.k < k_before:
+        if constant_product and pool.k < k_before:
             raise AssertionError(f"tx {tx.tx_id}: a swap lowered k")
         row["status"] = "filled"
         row["realized_out"] = out
@@ -143,9 +203,12 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
             if cfg.size_from_start_reserves:
                 reserve_in = cfg.reserve_x if x_to_y else cfg.reserve_y
             else:
-                reserve_in = pool.reserve_x if x_to_y else pool.reserve_y
+                reserve_in = sizing_reserves(pool, cfg)[0 if x_to_y else 1]
             amount_in = rng.between(1, max(1, reserve_in * cfg.max_trade_bps_of_reserve // 10_000))
-            quoted = pool.quote_exact_in(amount_in, x_to_y=x_to_y)
+            try:
+                quoted = pool.quote_exact_in(amount_in, x_to_y=x_to_y)
+            except InsufficientLiquidity:
+                continue  # no quote, so the trader doesn't submit
             min_out = quoted * (10_000 - cfg.slippage_bps) // 10_000
             order = Order(trader, x_to_y, amount_in, quoted, min_out)
             tx = Tx(
@@ -206,28 +269,32 @@ def fills_csv(rows: list[dict[str, object]]) -> str:
     return buf.getvalue()
 
 
-def summary(rows: list[dict[str, object]], pool: ConstantProductPool, start_k: int) -> dict[str, object]:
-    """Return counts by status, landing delay, shortfall and the growth of k.
+def summary(rows: list[dict[str, object]], pool: Pool, start_k: int) -> dict[str, object]:
+    """Return counts by status, landing delay, shortfall, and the pool's end state.
 
-    `k_never_fell` compares the end with the start, so it is false when liquidity was withdrawn; swaps alone never
-    lower k (the run checks that on every fill). Shortfall is reported twice. `mean_shortfall_bps_filled` covers fills only, which flatters the result: the trades
+    Shortfall is reported twice. `mean_shortfall_bps_filled` covers fills only, which flatters the result: the trades
     whose price moved most against them failed their minimum and drop out. `mean_shortfall_bps_landed` also counts each
     `failed_min_out` trade at what the pool offered it when it landed, so it shows what traders actually faced.
+
+    For a constant-product pool, `k_never_fell` compares the end with the start (`start_k`), so it is false when
+    liquidity was withdrawn; swaps alone never lower k (the run checks that on every fill). For a concentrated pool,
+    which has no single k, the end state is its active liquidity, tick and sqrt price instead.
     """
     counts: dict[str, int] = {}
     for row in rows:
         counts[str(row["status"])] = counts.get(str(row["status"]), 0) + 1
     filled = [r for r in rows if r["status"] == "filled"]
     landed = [r for r in rows if r["status"] in ("filled", "failed_min_out")]
-    return {
+    stats: dict[str, object] = {
         "transactions": len(rows),
         "by_status": dict(sorted(counts.items())),
         "mean_landing_delay_slots": _mean([int(r["landing_slot"]) - int(r["submit_slot"]) for r in landed]),
         "mean_shortfall_bps_filled": _mean([int(r["shortfall_bps"]) for r in filled]),
         "mean_shortfall_bps_landed": _mean([int(r["shortfall_bps"]) for r in landed]),
-        "k_start": start_k,
-        "k_end": pool.k,
-        "k_never_fell": pool.k >= start_k,
-        "reserve_x_end": pool.reserve_x,
-        "reserve_y_end": pool.reserve_y,
     }
+    if isinstance(pool, ConstantProductPool):
+        stats.update(k_start=start_k, k_end=pool.k, k_never_fell=pool.k >= start_k)
+    else:
+        stats.update(liquidity_end=pool.liquidity, tick_end=pool.tick, sqrt_price_x96_end=pool.sqrt_price)
+    stats.update(reserve_x_end=pool.reserve_x, reserve_y_end=pool.reserve_y)
+    return stats

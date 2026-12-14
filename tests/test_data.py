@@ -25,7 +25,7 @@ class GeneratedData(unittest.TestCase):
             )
             fresh = files_under(Path(tmp))
             self.assertEqual(fresh, files_under(SCENARIOS))  # no file missing, none left over
-            self.assertEqual(len(fresh), 15)
+            self.assertEqual(len(fresh), 18)
             for rel in sorted(fresh):
                 self.assertEqual((Path(tmp) / rel).read_bytes(), (SCENARIOS / rel).read_bytes(), rel)
 

@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from dexlab.amm import FEE_TIERS_BPS, quote_exact_in
-from dexlab.sim import SimConfig, fills_csv, run, summary
+from dexlab.sim import POOL_TYPES, SimConfig, fills_csv, run, summary
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--slots", type=int)
     run_p.add_argument("--traders", type=int)
     run_p.add_argument("--fee-bps", type=int, choices=FEE_TIERS_BPS, default=30, help="the pool's fee tier")
+    run_p.add_argument("--pool", choices=POOL_TYPES, default="constant_product", help="the pool design")
     run_p.add_argument("--out", type=Path, default=Path("fills.csv"), help="where the fills CSV is written")
     sub.add_parser("quote", help="read swaps as JSON on stdin, print outputs as JSON")
     args = parser.parse_args(argv)
@@ -39,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     elif None in (args.seed, args.slots, args.traders):
         parser.error("run needs --config, or all of --seed, --slots and --traders")
     else:
-        cfg = SimConfig(seed=args.seed, slots=args.slots, traders=args.traders, fee_bps=args.fee_bps)
+        cfg = SimConfig(
+            seed=args.seed, slots=args.slots, traders=args.traders, fee_bps=args.fee_bps, pool_type=args.pool
+        )
     start_k = cfg.reserve_x * cfg.reserve_y
     rows, pool = run(cfg)
     args.out.write_text(fills_csv(rows))

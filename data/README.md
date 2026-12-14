@@ -11,7 +11,7 @@ python3 scripts/make_data.py
 
 ## scenarios/
 
-Five named market scenarios. Each folder holds:
+Six named market scenarios. Each folder holds:
 
 - `config.json`: every simulator setting for the run, seed included;
 - `fills.csv`: one row per transaction (columns as in the main README);
@@ -32,6 +32,7 @@ writes the same `fills.csv` and `summary.json`, byte for byte.
 | `liquidity_drain` | 103 | 500 | 30 | 30 bps | 0.2% of each reserve withdrawn every slot; trades sized from the starting reserves |
 | `priority_fee_spike` | 104 | 500 | 40 | 30 bps | slots 200 to 299: 80% submit chance (from 30%) and bids up to 200,000 (from 10,000) |
 | `congested_chain` | 105 | 500 | 60 | 30 bps | half the compute per slot (600,000 units), transactions live 2 slots (from 4) |
+| `concentrated_liquidity` | 106 | 500 | 40 | 30 bps | a concentrated-liquidity pool (`pool_type`), otherwise the defaults |
 
-The whole folder is about 2.5 MB. Larger runs are made on demand with the CLI and never committed; `data/` stays under
+The whole folder is about 3 MB. Larger runs are made on demand with the CLI and never committed; `data/` stays under
 50 MB.

@@ -163,5 +163,20 @@ class ScenarioKnobs(unittest.TestCase):
         self.assertLess(pool.reserve_x, cfg.reserve_x // 2)  # 0.995 ** 200 is about 0.37
 
 
+    def test_fixed_size_traders_keep_their_size_as_the_pool_drains(self) -> None:
+        def late_minus_early(size_from_start: bool) -> int:
+            cfg = SimConfig(seed=8, slots=400, traders=10, drain_bps_per_slot=50, slippage_bps=10_000,
+                            size_from_start_reserves=size_from_start)
+            rows = [r for r in run(cfg)[0] if r["status"] == "filled"]
+            amounts = [int(r["amount_in"]) for r in rows if r["direction"] == "x_to_y"]
+            early, late = amounts[: len(amounts) // 4], amounts[-len(amounts) // 4 :]
+            self.assertGreater(len(early), 50)
+            return sum(late) // len(late) - sum(early) // len(early)
+
+        self.assertLess(late_minus_early(False), 0)  # sizes shrink with the pool
+        # Fixed sizes: no trend in size (only sampling noise, well under 30% of the 2.5e9 mean)
+        self.assertLess(abs(late_minus_early(True)), 750_000_000)
+
+
 if __name__ == "__main__":
     unittest.main()

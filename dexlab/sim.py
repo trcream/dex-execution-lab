@@ -45,7 +45,8 @@ class SimConfig:
     Priority fees are drawn uniformly from [0, priority_fee_max]. From `spike_start_slot` to `spike_end_slot`
     (inclusive; -1 means no spike) demand surges: traders submit with `spike_submit_chance_per_mille` and bid up to
     `spike_priority_fee_max`. With `drain_bps_per_slot` above zero, a liquidity provider withdraws that share of both
-    reserves at the start of every slot.
+    reserves at the start of every slot. Trade sizes are a share of the pool's current reserve, or of its starting
+    reserve when `size_from_start_reserves` is set, so traders keep their size while the pool thins.
     """
 
     seed: int
@@ -65,6 +66,7 @@ class SimConfig:
     spike_submit_chance_per_mille: int = 300
     spike_priority_fee_max: int = 10_000
     drain_bps_per_slot: int = 0
+    size_from_start_reserves: bool = False
 
     def __post_init__(self) -> None:
         if self.seed < 0 or self.slots < 0 or self.traders < 0:
@@ -138,7 +140,10 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
             if not rng.chance(submit_chance, 1000):
                 continue
             x_to_y = rng.chance(1, 2)
-            reserve_in = pool.reserve_x if x_to_y else pool.reserve_y
+            if cfg.size_from_start_reserves:
+                reserve_in = cfg.reserve_x if x_to_y else cfg.reserve_y
+            else:
+                reserve_in = pool.reserve_x if x_to_y else pool.reserve_y
             amount_in = rng.between(1, max(1, reserve_in * cfg.max_trade_bps_of_reserve // 10_000))
             quoted = pool.quote_exact_in(amount_in, x_to_y=x_to_y)
             min_out = quoted * (10_000 - cfg.slippage_bps) // 10_000

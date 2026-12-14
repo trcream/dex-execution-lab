@@ -10,6 +10,10 @@ from dataclasses import dataclass
 
 BPS = 10_000
 
+# The fee tiers a pool can be created with, in basis points: 0.01%, 0.05%, 0.30% and 1.00%. Low tiers suit pairs whose
+# price rarely moves, high tiers volatile ones. `quote_exact_in` itself accepts any fee in [0, 10000).
+FEE_TIERS_BPS = (1, 5, 30, 100)
+
 
 class PoolError(ValueError):
     """A swap the pool refuses: a zero amount, an empty side, or an output below the trader's minimum."""
@@ -17,7 +21,7 @@ class PoolError(ValueError):
 
 @dataclass
 class ConstantProductPool:
-    """Two reserves and a fee in basis points. `x_to_y` swaps pay in X and receive Y."""
+    """Two reserves and a fee tier in basis points (one of `FEE_TIERS_BPS`). `x_to_y` swaps pay in X and receive Y."""
 
     reserve_x: int
     reserve_y: int
@@ -26,8 +30,8 @@ class ConstantProductPool:
     def __post_init__(self) -> None:
         if self.reserve_x <= 0 or self.reserve_y <= 0:
             raise PoolError("both reserves must be positive")
-        if not 0 <= self.fee_bps < BPS:
-            raise PoolError("fee_bps must be in [0, 10000)")
+        if self.fee_bps not in FEE_TIERS_BPS:
+            raise PoolError(f"fee_bps must be one of the fee tiers {FEE_TIERS_BPS}, not {self.fee_bps}")
 
     @property
     def k(self) -> int:

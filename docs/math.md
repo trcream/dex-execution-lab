@@ -37,6 +37,10 @@ The whole input `a`, fee included, is added to the X reserve. So after the swap:
 
 Because `a >= a_eff`, `k` never falls, and with a nonzero fee it grows. That growth is the fee earned by liquidity.
 
+A pool is created with one of four fee tiers: `f` = 1, 5, 30 or 100 basis points. For the same reserves and input, a
+higher `f` means a smaller `a_eff` and so a smaller output: `o` falls as `f` rises, because `y * a_eff / (x + a_eff)`
+grows with `a_eff`.
+
 ## Doing it in integers
 
 Token amounts are whole numbers of the smallest unit, so the output has to be an integer. To avoid rounding twice, both

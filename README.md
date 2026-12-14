@@ -10,8 +10,8 @@ explained.
 
 ## What it does today
 
-- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k with one fee in basis points, set per pool, in exact
-  integer math. The output is computed with a single division that rounds down, so a trader never receives more than the
+- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four
+  fee tiers: 1, 5, 30 or 100 basis points. The output is computed with a single division that rounds down, so a trader never receives more than the
   exact answer. A swap can be given a minimum output and is refused below it, leaving the pool unchanged.
 - **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
   a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
@@ -27,6 +27,8 @@ explained.
 - Pool output equals the exact rational answer (`fractions.Fraction`, `tests/reference.py`) rounded down, on 2,000
   random swaps in-process and 10,000 more through the CLI's `quote` command.
 - `k` never falls over 5,000 random swaps, and a round trip (X to Y and back) never returns more than was paid.
+- Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
+  and refuses any other fee.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
 - The scheduler's fee ordering, tie-breaks, compute limit and expiry.
 - The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
@@ -35,7 +37,7 @@ explained.
 ## Run it
 
 ```bash
-python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv
+python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | python3 -m dexlab quote
 ```
 

@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-from dexlab.amm import ConstantProductPool, PoolError, quote_exact_in
+from dexlab.amm import FEE_TIERS_BPS, ConstantProductPool, PoolError, quote_exact_in
 from dexlab.rng import Rng
 
 from tests.reference import exact_out
@@ -63,7 +64,8 @@ class Properties(unittest.TestCase):
     def test_a_round_trip_never_returns_more_than_was_paid(self) -> None:
         rng = Rng(11)
         for _ in range(2_000):
-            pool = ConstantProductPool(rng.between(10**6, 10**15), rng.between(10**6, 10**15), rng.between(0, 100))
+            tier = FEE_TIERS_BPS[rng.below(len(FEE_TIERS_BPS))]
+            pool = ConstantProductPool(rng.between(10**6, 10**15), rng.between(10**6, 10**15), tier)
             paid = rng.between(1, pool.reserve_x // 2)
             got_y = pool.swap_exact_in(paid, x_to_y=True)
             if got_y == 0:
@@ -83,7 +85,41 @@ class Properties(unittest.TestCase):
         with self.assertRaises(PoolError):
             ConstantProductPool(1, 1, 10_000)
         with self.assertRaises(PoolError):
+            ConstantProductPool(1, 1, 7)  # not a tier
+        with self.assertRaises(PoolError):
+            ConstantProductPool(1, 1, 0)
+        with self.assertRaises(PoolError):
             ConstantProductPool(1, 1, 30).quote_exact_in(0, x_to_y=True)
+
+
+class FeeTiers(unittest.TestCase):
+    def test_every_tier_matches_the_reference(self) -> None:
+        rng = Rng(23)
+        for tier in FEE_TIERS_BPS:
+            for _ in range(500):
+                pool = ConstantProductPool(rng.between(1, 10**18), rng.between(1, 10**18), tier)
+                amount = rng.between(1, pool.reserve_x)
+                out = pool.quote_exact_in(amount, x_to_y=True)
+                exact = exact_out(pool.reserve_x, pool.reserve_y, amount, tier)
+                self.assertTrue(0 <= exact - out < 1)
+
+    def test_a_higher_tier_never_pays_more(self) -> None:
+        rng = Rng(29)
+        for _ in range(2_000):
+            x, y, a = rng.between(1, 10**15), rng.between(1, 10**15), rng.between(1, 10**15)
+            outs = [quote_exact_in(x, y, a, tier) for tier in FEE_TIERS_BPS]
+            self.assertEqual(outs, sorted(outs, reverse=True))
+
+    def test_the_cli_runs_each_tier(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for tier in FEE_TIERS_BPS:
+                out = Path(tmp) / f"fills_{tier}.csv"
+                cmd = [sys.executable, "-m", "dexlab", "run", "--seed", "1", "--slots", "20", "--traders", "4",
+                       "--fee-bps", str(tier), "--out", str(out)]
+                done = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True)
+                self.assertTrue(json.loads(done.stdout)["k_never_fell"])
+            bad = [sys.executable, "-m", "dexlab", "run", "--seed", "1", "--slots", "1", "--traders", "1", "--fee-bps", "7"]
+            self.assertNotEqual(subprocess.run(bad, cwd=ROOT, capture_output=True).returncode, 0)
 
 
 class TenThousandSwapsThroughTheCli(unittest.TestCase):

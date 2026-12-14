@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from dexlab.amm import quote_exact_in
+from dexlab.amm import FEE_TIERS_BPS, quote_exact_in
 from dexlab.sim import SimConfig, fills_csv, run, summary
 
 
@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--seed", type=int, required=True)
     run_p.add_argument("--slots", type=int, required=True)
     run_p.add_argument("--traders", type=int, required=True)
+    run_p.add_argument("--fee-bps", type=int, choices=FEE_TIERS_BPS, default=30, help="the pool's fee tier")
     run_p.add_argument("--out", type=Path, default=Path("fills.csv"), help="where the fills CSV is written")
     sub.add_parser("quote", help="read swaps as JSON on stdin, print outputs as JSON")
     args = parser.parse_args(argv)
@@ -32,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dump(outs, sys.stdout)
         return 0
 
-    cfg = SimConfig(seed=args.seed, slots=args.slots, traders=args.traders)
+    cfg = SimConfig(seed=args.seed, slots=args.slots, traders=args.traders, fee_bps=args.fee_bps)
     start_k = cfg.reserve_x * cfg.reserve_y
     rows, pool = run(cfg)
     args.out.write_text(fills_csv(rows))

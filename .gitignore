@@ -4,4 +4,3 @@ __pycache__/
 fills*.csv
 .pytest_cache/
 .hypothesis/
-vendor/

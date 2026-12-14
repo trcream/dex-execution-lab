@@ -36,20 +36,22 @@ means the pool moved in the trader's favour before the transaction landed.
 
 ## Test it (offline)
 
-The code and the tests use only the Python standard library (3.12 or newer), so they need no install and no network:
+The code and the tests use only the Python standard library (3.12 or newer), so they run with no install and no network:
 
 ```bash
 python3 -m unittest discover -s tests -t .
 ```
 
-pytest runs the same tests if you prefer it (`python3 -m pytest`). On a machine with no internet, install pytest from
-wheels you packed beforehand:
+pytest runs the same tests (`python3 -m pytest`). For an offline Linux x86_64 machine, the repo carries the wheels for
+pytest and hypothesis and their dependencies, built for Python 3.12, in `vendor/wheels`:
 
 ```bash
-scripts/vendor_wheels.sh                      # on a machine WITH internet: saves wheels to vendor/wheels
-python3 -m venv .venv && . .venv/bin/activate
+python3.12 -m venv .venv && . .venv/bin/activate
 pip install --no-index --find-links vendor/wheels pytest hypothesis
+python -m pytest
 ```
+
+`scripts/vendor_wheels.sh` refreshes them, on a machine with internet.
 
 ## Roadmap
 

@@ -47,9 +47,21 @@ the numerator and the denominator are multiplied by 10000 before the one divisio
 Rounding down is in the pool's favour: the trader gets at most the exact answer, and at most one unit less. Rounding the
 fee or the effective input separately first could round in the trader's favour, so the code never does that.
 
+## Measuring shortfall
+
+A trader is quoted `q` when they submit and offered `o` when the transaction lands. The shortfall in basis points is
+
+    shortfall = (q - o) * 10000 / q
+
+computed as an exact fraction and rounded half to even to a whole basis point. Rounding down instead would shift every
+negative shortfall one point further from zero, so the mean would lean toward the trader. The offer `o` is recorded for
+every landed transaction, including those refused for falling below their minimum output, so the average over all
+landed transactions isn't flattered by dropping the worst ones.
+
 ## What the tests check
 
 - The output equals the exact rational answer rounded down: `0 <= exact - o < 1` (`tests/test_cpmm.py`, against
   `tests/reference.py`, which uses `fractions.Fraction`).
 - `k` never decreases over thousands of random swaps.
 - A round trip (X to Y, then all of that Y back to X) never returns more X than was paid.
+- Shortfall rounds half to even (`tests/test_chain_and_sim.py`), and failed trades count in the landed mean.

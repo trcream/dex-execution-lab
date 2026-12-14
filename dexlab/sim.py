@@ -3,12 +3,17 @@
 A trader quotes against the pool as it is when they submit, sets a minimum output from a slippage tolerance, and pays a
 priority fee. The swap executes against the pool as it is when the transaction lands, which may be slots later and
 after other swaps moved the price. That gap between the quote and the fill is what the lab measures.
+
+Every landed transaction records `landing_out`, what the pool offered when it landed. A fill receives it; a
+`failed_min_out` transaction was refused because it fell below the minimum. Shortfall is measured against `landing_out`
+for both, so the trades the slippage limit rejected still count (see `summary`).
 """
 
 from __future__ import annotations
 
 import csv
 import io
+from fractions import Fraction
 from dataclasses import dataclass
 
 from dexlab.amm import ConstantProductPool, PoolError
@@ -25,6 +30,7 @@ FILL_COLUMNS = [
     "status",
     "quoted_out",
     "min_out",
+    "landing_out",
     "realized_out",
     "shortfall_bps",
     "priority_fee",
@@ -69,6 +75,9 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
         order: Order = tx.payload  # type: ignore[assignment]
         row = results[tx.tx_id]
         row["landing_slot"] = slot
+        offered = pool.quote_exact_in(order.amount_in, x_to_y=order.x_to_y)
+        row["landing_out"] = offered
+        row["shortfall_bps"] = shortfall_bps(order.quoted_out, offered)
         try:
             out = pool.swap_exact_in(order.amount_in, x_to_y=order.x_to_y, min_out=order.min_out)
         except PoolError:
@@ -76,7 +85,6 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
             return
         row["status"] = "filled"
         row["realized_out"] = out
-        row["shortfall_bps"] = (order.quoted_out - out) * 10_000 // order.quoted_out if order.quoted_out else 0
 
     for _ in range(cfg.slots):
         for trader in range(cfg.traders):
@@ -106,6 +114,7 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
                 "status": "pending",
                 "quoted_out": quoted,
                 "min_out": min_out,
+                "landing_out": "",
                 "realized_out": "",
                 "shortfall_bps": "",
                 "priority_fee": tx.priority_fee,
@@ -114,6 +123,20 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
             next_id += 1
         _record_expiries(chain.produce_slot(execute), results)
     return [results[i] for i in sorted(results)], pool
+
+
+def shortfall_bps(quoted: int, got: int) -> int:
+    """How far `got` fell below `quoted`, in basis points of the quote, rounded half to even (exact, no float).
+
+    Positive is worse than quoted; negative means the pool moved in the trader's favour. A zero quote gives 0.
+    """
+    if quoted == 0:
+        return 0
+    return round(Fraction((quoted - got) * 10_000, quoted))
+
+
+def _mean(values: list[int]) -> float | None:
+    return round(sum(values) / len(values), 3) if values else None
 
 
 def _record_expiries(outcomes: list[Outcome], results: dict[int, dict[str, object]]) -> None:
@@ -132,18 +155,23 @@ def fills_csv(rows: list[dict[str, object]]) -> str:
 
 
 def summary(rows: list[dict[str, object]], pool: ConstantProductPool, start_k: int) -> dict[str, object]:
-    """Return counts by status, the landing delay, the mean shortfall of fills and the growth of k."""
+    """Return counts by status, landing delay, shortfall and the growth of k.
+
+    Shortfall is reported twice. `mean_shortfall_bps_filled` covers fills only, which flatters the result: the trades
+    whose price moved most against them failed their minimum and drop out. `mean_shortfall_bps_landed` also counts each
+    `failed_min_out` trade at what the pool offered it when it landed, so it shows what traders actually faced.
+    """
     counts: dict[str, int] = {}
     for row in rows:
         counts[str(row["status"])] = counts.get(str(row["status"]), 0) + 1
     filled = [r for r in rows if r["status"] == "filled"]
-    delays = [int(r["landing_slot"]) - int(r["submit_slot"]) for r in filled]
-    shortfalls = [int(r["shortfall_bps"]) for r in filled]
+    landed = [r for r in rows if r["status"] in ("filled", "failed_min_out")]
     return {
         "transactions": len(rows),
         "by_status": dict(sorted(counts.items())),
-        "mean_landing_delay_slots": round(sum(delays) / len(delays), 3) if delays else None,
-        "mean_shortfall_bps": round(sum(shortfalls) / len(shortfalls), 3) if shortfalls else None,
+        "mean_landing_delay_slots": _mean([int(r["landing_slot"]) - int(r["submit_slot"]) for r in landed]),
+        "mean_shortfall_bps_filled": _mean([int(r["shortfall_bps"]) for r in filled]),
+        "mean_shortfall_bps_landed": _mean([int(r["shortfall_bps"]) for r in landed]),
         "k_start": start_k,
         "k_end": pool.k,
         "k_never_fell": pool.k >= start_k,

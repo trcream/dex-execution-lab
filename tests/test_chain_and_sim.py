@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dexlab.chain import Chain, Tx
 from dexlab.rng import Rng
-from dexlab.sim import SimConfig, fills_csv, run
+from dexlab.sim import SimConfig, fills_csv, run, shortfall_bps, summary
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,6 +93,34 @@ class SimulationInvariants(unittest.TestCase):
         self.assertIn("expired", statuses)
         delays = [int(r["landing_slot"]) - int(r["submit_slot"]) for r in rows if r["status"] == "filled"]
         self.assertGreater(max(delays), 0)
+
+
+class Shortfall(unittest.TestCase):
+    def test_shortfall_is_exact_and_rounds_half_to_even(self) -> None:
+        self.assertEqual(shortfall_bps(3, 2), 3333)  # 3333.33...
+        self.assertEqual(shortfall_bps(3, 4), -3333)  # floor division would give -3334
+        self.assertEqual(shortfall_bps(20_000, 19_999), 0)  # exactly 0.5: to even
+        self.assertEqual(shortfall_bps(20_000, 19_997), 2)  # exactly 1.5: to even
+        self.assertEqual(shortfall_bps(20_000, 20_001), 0)  # exactly -0.5: to even
+        self.assertEqual(shortfall_bps(0, 5), 0)
+
+    def test_failed_trades_count_in_the_landed_mean(self) -> None:
+        cfg = SimConfig(seed=4, slots=300, traders=40)
+        rows, pool = run(cfg)
+        failed = [r for r in rows if r["status"] == "failed_min_out"]
+        filled = [r for r in rows if r["status"] == "filled"]
+        self.assertGreater(len(failed), 0)
+        for r in failed:
+            self.assertLess(int(r["landing_out"]), int(r["min_out"]))
+            self.assertEqual(r["realized_out"], "")
+            self.assertEqual(int(r["shortfall_bps"]), shortfall_bps(int(r["quoted_out"]), int(r["landing_out"])))
+        for r in filled:
+            self.assertEqual(r["landing_out"], r["realized_out"])
+        s = summary(rows, pool, cfg.reserve_x * cfg.reserve_y)
+        landed = [int(r["shortfall_bps"]) for r in failed + filled]
+        self.assertEqual(s["mean_shortfall_bps_landed"], round(sum(landed) / len(landed), 3))
+        # Every failed trade fell short by more than the slippage limit, so leaving them out flatters the mean.
+        self.assertGreater(s["mean_shortfall_bps_landed"], s["mean_shortfall_bps_filled"])
 
 
 if __name__ == "__main__":

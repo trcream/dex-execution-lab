@@ -30,6 +30,7 @@ explained.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
 - The scheduler's fee ordering, tie-breaks, compute limit and expiry.
 - The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
+- Shortfall rounds half to even exactly, and failed trades are counted in the landed mean at what they were offered.
 
 ## Run it
 
@@ -38,8 +39,11 @@ python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | python3 -m dexlab quote
 ```
 
-`shortfall_bps` in the CSV is how far the realized output fell below the quote: positive is worse than quoted, negative
-means the pool moved in the trader's favour before the transaction landed.
+`landing_out` in the CSV is what the pool offered when the transaction landed. A `filled` transaction received it; a
+`failed_min_out` one was refused because it was below `min_out`. `shortfall_bps` is how far `landing_out` fell below the
+quote, rounded half to even: positive is worse than quoted, negative means the pool moved in the trader's favour. The
+summary gives the mean shortfall of fills alone and of every landed transaction. The second is the honest one, because the
+trades that moved most against the trader fail their minimum and would otherwise drop out of the average.
 
 ## Test it (offline)
 

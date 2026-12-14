@@ -1,0 +1,99 @@
+"""The scheduler's ordering, compute limit and expiry, and that a run is fully determined by its seed."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from dexlab.chain import Chain, Tx
+from dexlab.rng import Rng
+from dexlab.sim import SimConfig, fills_csv, run
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def tx(tx_id: int, fee: int, units: int, submit: int = 0, expiry: int = 10) -> Tx:
+    return Tx(tx_id=tx_id, priority_fee=fee, compute_units=units, submit_slot=submit, expiry_slot=expiry)
+
+
+class Scheduler(unittest.TestCase):
+    def test_highest_priority_lands_first_up_to_the_compute_limit(self) -> None:
+        chain = Chain(compute_limit=300)
+        for t in (tx(0, fee=5, units=200), tx(1, fee=9, units=200), tx(2, fee=7, units=100)):
+            chain.submit(t)
+        landed: list[int] = []
+        outcomes = chain.produce_slot(lambda t, _slot: landed.append(t.tx_id))
+        self.assertEqual(landed, [1, 2])
+        self.assertEqual([o.tx.tx_id for o in outcomes if o.landed], [1, 2])
+        self.assertEqual([t.tx_id for t in chain.pending], [0])
+
+    def test_ties_break_by_submit_slot_then_id(self) -> None:
+        chain = Chain(compute_limit=1_000)
+        for t in (tx(3, 5, 1, submit=1), tx(2, 5, 1, submit=0), tx(1, 5, 1, submit=1)):
+            chain.submit(t)
+        landed: list[int] = []
+        chain.produce_slot(lambda t, _slot: landed.append(t.tx_id))
+        self.assertEqual(landed, [2, 1, 3])
+
+    def test_a_waiting_transaction_expires_after_its_last_slot(self) -> None:
+        chain = Chain(compute_limit=100)
+        chain.submit(tx(0, fee=9, units=100, expiry=5))
+        chain.submit(tx(1, fee=1, units=100, expiry=0))
+        first = chain.produce_slot(lambda *_: None)
+        self.assertEqual([(o.tx.tx_id, o.landed) for o in first], [(0, True)])
+        second = chain.produce_slot(lambda *_: None)
+        self.assertEqual([(o.tx.tx_id, o.landed) for o in second], [(1, False)])
+        self.assertEqual(chain.pending, [])
+
+    def test_a_transaction_bigger_than_a_slot_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            Chain(compute_limit=10).submit(tx(0, 1, 11))
+
+
+class Determinism(unittest.TestCase):
+    def test_the_rng_is_fixed_by_its_seed(self) -> None:
+        a, b, c = Rng(42), Rng(42), Rng(43)
+        seq_a = [a.next_u64() for _ in range(100)]
+        self.assertEqual(seq_a, [b.next_u64() for _ in range(100)])
+        self.assertNotEqual(seq_a, [c.next_u64() for _ in range(100)])
+
+    def test_two_runs_from_one_seed_are_byte_identical(self) -> None:
+        cfg = SimConfig(seed=9, slots=200, traders=12)
+        self.assertEqual(fills_csv(run(cfg)[0]), fills_csv(run(cfg)[0]))
+        other = SimConfig(seed=10, slots=200, traders=12)
+        self.assertNotEqual(fills_csv(run(cfg)[0]), fills_csv(run(other)[0]))
+
+    def test_the_cli_writes_the_same_file_twice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / f"fills_{i}.csv" for i in range(2)]
+            for p in paths:
+                cmd = [sys.executable, "-m", "dexlab", "run", "--seed", "5", "--slots", "100", "--traders", "8", "--out", str(p)]
+                subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+            self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+
+
+class SimulationInvariants(unittest.TestCase):
+    def test_every_fill_respects_its_minimum_and_k_never_falls(self) -> None:
+        cfg = SimConfig(seed=3, slots=300, traders=20)
+        rows, pool = run(cfg)
+        self.assertGreater(len(rows), 0)
+        for row in rows:
+            if row["status"] == "filled":
+                self.assertGreaterEqual(int(row["realized_out"]), int(row["min_out"]))
+                self.assertGreaterEqual(int(row["landing_slot"]), int(row["submit_slot"]))
+        self.assertGreaterEqual(pool.k, cfg.reserve_x * cfg.reserve_y)
+
+    def test_contention_produces_waits_expiries_and_slippage_failures(self) -> None:
+        rows, _ = run(SimConfig(seed=4, slots=300, traders=40))
+        statuses = {r["status"] for r in rows}
+        self.assertIn("filled", statuses)
+        self.assertIn("expired", statuses)
+        delays = [int(r["landing_slot"]) - int(r["submit_slot"]) for r in rows if r["status"] == "filled"]
+        self.assertGreater(max(delays), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

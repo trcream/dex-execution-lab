@@ -1,0 +1,44 @@
+"""Command line: `python -m dexlab run ...` simulates; `python -m dexlab quote` answers swap quotes as JSON.
+
+`quote` reads a JSON list of {"reserve_in", "reserve_out", "amount_in", "fee_bps"} on stdin and prints a JSON list of
+outputs, so tests (and other languages) can check the pool math in bulk.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from dexlab.amm import quote_exact_in
+from dexlab.sim import SimConfig, fills_csv, run, summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="lab", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    run_p = sub.add_parser("run", help="simulate traders against one pool through the chain")
+    run_p.add_argument("--seed", type=int, required=True)
+    run_p.add_argument("--slots", type=int, required=True)
+    run_p.add_argument("--traders", type=int, required=True)
+    run_p.add_argument("--out", type=Path, default=Path("fills.csv"), help="where the fills CSV is written")
+    sub.add_parser("quote", help="read swaps as JSON on stdin, print outputs as JSON")
+    args = parser.parse_args(argv)
+
+    if args.command == "quote":
+        swaps = json.load(sys.stdin)
+        outs = [quote_exact_in(s["reserve_in"], s["reserve_out"], s["amount_in"], s["fee_bps"]) for s in swaps]
+        json.dump(outs, sys.stdout)
+        return 0
+
+    cfg = SimConfig(seed=args.seed, slots=args.slots, traders=args.traders)
+    start_k = cfg.reserve_x * cfg.reserve_y
+    rows, pool = run(cfg)
+    args.out.write_text(fills_csv(rows))
+    print(json.dumps(summary(rows, pool, start_k), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,11 @@
+[project]
+name = "dexlab"
+version = "0.1.0"
+description = "A DEX execution lab: a simulated slot-based chain, AMM pools in exact integer math, and generated traders"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Trenton Creamer" }]
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

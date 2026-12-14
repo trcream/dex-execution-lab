@@ -8,21 +8,28 @@ transaction competes on priority fee for limited room in each slot, and it may l
 expire. This project models each of those pieces exactly and deterministically, so every cost can be measured and
 explained.
 
-## What works today
+## What it does today
 
-- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k with a fee in basis points, in exact integer math. Every
-  division rounds down, in the pool's favour, so a trade never receives more than the exact answer. A swap can be given a
-  minimum output and is refused below it.
+- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k with one fee in basis points, set per pool, in exact
+  integer math. The output is computed with a single division that rounds down, so a trader never receives more than the
+  exact answer. A swap can be given a minimum output and is refused below it, leaving the pool unchanged.
 - **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
   a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
   slot.
 - **Simulator and CLI** (`dexlab/sim.py`, `python -m dexlab`): generated traders quote, submit with a priority fee and a
   slippage tolerance, and land some slots later. Each transaction is written to CSV with its quoted and realized output,
   landing slot and status. A summary goes to stdout.
-- **Deterministic:** the random numbers come from our own xoshiro256** generator, so the same seed gives the same CSV byte
-  for byte, on any Python version.
-- **Checked against an exact reference** (`tests/reference.py`): 10,000 random swaps through the CLI match exact rational
-  arithmetic (`fractions.Fraction`), each within one unit and never above it.
+- **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
+  gives the same CSV byte for byte.
+
+## What the tests check
+
+- Pool output equals the exact rational answer (`fractions.Fraction`, `tests/reference.py`) rounded down, on 2,000
+  random swaps in-process and 10,000 more through the CLI's `quote` command.
+- `k` never falls over 5,000 random swaps, and a round trip (X to Y and back) never returns more than was paid.
+- A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
+- The scheduler's fee ordering, tie-breaks, compute limit and expiry.
+- The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
 
 ## Run it
 
@@ -55,7 +62,8 @@ python -m pytest
 
 ## Roadmap
 
-1. Constant-product pool: more fee tiers, and a property-based test suite (hypothesis) for the no-free-value rule.
+1. Constant-product pool hardened: standard fee tiers, a written rounding-direction contract for every quote and swap,
+   and a property test (hypothesis) that no sequence of swaps creates value.
 2. Concentrated-liquidity pool: liquidity in price ranges with ticks, fee growth and positions, checked against the
    published formulas.
 3. Bin-based pool: liquidity in discrete price bins with per-bin fees and a variable fee.

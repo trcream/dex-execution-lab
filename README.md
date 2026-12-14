@@ -77,8 +77,6 @@ python -m pytest
 
 ## Roadmap
 
-1. Done: constant-product pool hardened with fee tiers, a rounding-direction contract for every quote and swap, and a
-   property test that no sequence of swaps creates value.
 2. Concentrated-liquidity pool: liquidity in price ranges with ticks, fee growth and positions, checked against the
    published formulas.
 3. Bin-based pool: liquidity in discrete price bins with per-bin fees and a variable fee.

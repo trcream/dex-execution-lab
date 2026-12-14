@@ -79,6 +79,14 @@ class Properties(unittest.TestCase):
             pool.swap_exact_in(1_000, x_to_y=True, min_out=997)
         self.assertEqual((pool.reserve_x, pool.reserve_y), (1_000_000, 1_000_000))
 
+    def test_remove_liquidity_takes_the_same_share_of_each_side_rounded_down(self) -> None:
+        pool = ConstantProductPool(1_000_003, 50_000_007, 30)
+        self.assertEqual(pool.remove_liquidity(100), (10_000, 500_000))  # 1% of each, remainders stay in the pool
+        self.assertEqual((pool.reserve_x, pool.reserve_y), (990_003, 49_500_007))
+        for bad in (0, 10_000, -5):
+            with self.assertRaises(PoolError):
+                pool.remove_liquidity(bad)
+
     def test_bad_inputs_are_refused(self) -> None:
         with self.assertRaises(PoolError):
             ConstantProductPool(0, 1, 30)

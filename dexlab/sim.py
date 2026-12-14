@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from fractions import Fraction
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 
 from dexlab.amm import ConstantProductPool, PoolError
 from dexlab.chain import Chain, Outcome, Tx
@@ -39,7 +40,13 @@ FILL_COLUMNS = [
 
 @dataclass(frozen=True)
 class SimConfig:
-    """Everything a run depends on. The same config gives the same fills, byte for byte."""
+    """Everything a run depends on. The same config gives the same fills, byte for byte.
+
+    Priority fees are drawn uniformly from [0, priority_fee_max]. From `spike_start_slot` to `spike_end_slot`
+    (inclusive; -1 means no spike) demand surges: traders submit with `spike_submit_chance_per_mille` and bid up to
+    `spike_priority_fee_max`. With `drain_bps_per_slot` above zero, a liquidity provider withdraws that share of both
+    reserves at the start of every slot.
+    """
 
     seed: int
     slots: int
@@ -52,6 +59,38 @@ class SimConfig:
     max_trade_bps_of_reserve: int = 50
     slippage_bps: int = 100
     ttl_slots: int = 4
+    priority_fee_max: int = 10_000
+    spike_start_slot: int = -1
+    spike_end_slot: int = -1
+    spike_submit_chance_per_mille: int = 300
+    spike_priority_fee_max: int = 10_000
+    drain_bps_per_slot: int = 0
+
+    def __post_init__(self) -> None:
+        if self.seed < 0 or self.slots < 0 or self.traders < 0:
+            raise ValueError("seed, slots and traders must not be negative")
+        for name in ("submit_chance_per_mille", "spike_submit_chance_per_mille"):
+            if not 0 <= getattr(self, name) <= 1000:
+                raise ValueError(f"{name} must be in [0, 1000]")
+        if not 0 <= self.drain_bps_per_slot < 10_000:
+            raise ValueError("drain_bps_per_slot must be in [0, 10000)")
+        if self.priority_fee_max < 0 or self.spike_priority_fee_max < 0:
+            raise ValueError("priority fee maxima must not be negative")
+
+    def in_spike(self, slot: int) -> bool:
+        return self.spike_start_slot <= slot <= self.spike_end_slot and self.spike_start_slot >= 0
+
+    def to_json(self) -> str:
+        """Every field, sorted, so a saved config states the whole run."""
+        return json.dumps(asdict(self), indent=2, sort_keys=True) + "\n"
+
+    @classmethod
+    def from_json(cls, text: str) -> SimConfig:
+        data = json.loads(text)
+        unknown = set(data) - {f.name for f in fields(cls)}
+        if unknown:
+            raise ValueError(f"unknown config keys: {sorted(unknown)}")
+        return cls(**data)
 
 
 @dataclass(frozen=True)
@@ -78,27 +117,35 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], ConstantProductPool]:
         offered = pool.quote_exact_in(order.amount_in, x_to_y=order.x_to_y)
         row["landing_out"] = offered
         row["shortfall_bps"] = shortfall_bps(order.quoted_out, offered)
+        k_before = pool.k
         try:
             out = pool.swap_exact_in(order.amount_in, x_to_y=order.x_to_y, min_out=order.min_out)
         except PoolError:
             row["status"] = "failed_min_out"
             return
+        if pool.k < k_before:
+            raise AssertionError(f"tx {tx.tx_id}: a swap lowered k")
         row["status"] = "filled"
         row["realized_out"] = out
 
     for _ in range(cfg.slots):
+        if cfg.drain_bps_per_slot:
+            pool.remove_liquidity(cfg.drain_bps_per_slot)
+        spike = cfg.in_spike(chain.slot)
+        submit_chance = cfg.spike_submit_chance_per_mille if spike else cfg.submit_chance_per_mille
+        fee_max = cfg.spike_priority_fee_max if spike else cfg.priority_fee_max
         for trader in range(cfg.traders):
-            if not rng.chance(cfg.submit_chance_per_mille, 1000):
+            if not rng.chance(submit_chance, 1000):
                 continue
             x_to_y = rng.chance(1, 2)
             reserve_in = pool.reserve_x if x_to_y else pool.reserve_y
-            amount_in = rng.between(1, reserve_in * cfg.max_trade_bps_of_reserve // 10_000)
+            amount_in = rng.between(1, max(1, reserve_in * cfg.max_trade_bps_of_reserve // 10_000))
             quoted = pool.quote_exact_in(amount_in, x_to_y=x_to_y)
             min_out = quoted * (10_000 - cfg.slippage_bps) // 10_000
             order = Order(trader, x_to_y, amount_in, quoted, min_out)
             tx = Tx(
                 tx_id=next_id,
-                priority_fee=rng.between(0, 10_000),
+                priority_fee=rng.between(0, fee_max),
                 compute_units=rng.between(60_000, 160_000),
                 submit_slot=chain.slot,
                 expiry_slot=chain.slot + cfg.ttl_slots,
@@ -157,7 +204,8 @@ def fills_csv(rows: list[dict[str, object]]) -> str:
 def summary(rows: list[dict[str, object]], pool: ConstantProductPool, start_k: int) -> dict[str, object]:
     """Return counts by status, landing delay, shortfall and the growth of k.
 
-    Shortfall is reported twice. `mean_shortfall_bps_filled` covers fills only, which flatters the result: the trades
+    `k_never_fell` compares the end with the start, so it is false when liquidity was withdrawn; swaps alone never
+    lower k (the run checks that on every fill). Shortfall is reported twice. `mean_shortfall_bps_filled` covers fills only, which flatters the result: the trades
     whose price moved most against them failed their minimum and drop out. `mean_shortfall_bps_landed` also counts each
     `failed_min_out` trade at what the pool offered it when it landed, so it shows what traders actually faced.
     """
@@ -175,4 +223,6 @@ def summary(rows: list[dict[str, object]], pool: ConstantProductPool, start_k: i
         "k_start": start_k,
         "k_end": pool.k,
         "k_never_fell": pool.k >= start_k,
+        "reserve_x_end": pool.reserve_x,
+        "reserve_y_end": pool.reserve_y,
     }

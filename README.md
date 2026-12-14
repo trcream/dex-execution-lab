@@ -21,7 +21,9 @@ explained.
   slot.
 - **Simulator and CLI** (`dexlab/sim.py`, `python -m dexlab`): generated traders quote, submit with a priority fee and a
   slippage tolerance, and land some slots later. Each transaction is written to CSV with its quoted and realized output,
-  landing slot and status. A summary goes to stdout.
+  landing slot and status. A summary goes to stdout. A run is set by flags or by a JSON config (`--config`), which can
+  also set the priority-fee range, a window of surging demand and bids (a fee spike), and a liquidity provider
+  withdrawing a share of both reserves every slot (a drain).
 - **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
   gives the same CSV byte for byte.
 
@@ -41,12 +43,15 @@ explained.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
 - The scheduler's fee ordering, tie-breaks, compute limit and expiry.
 - The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
+- A config file round-trips through JSON and runs exactly like the same flags; a fee spike raises bids and submissions
+  only inside its window; a drain shrinks the pool while no single swap lowers k.
 - Shortfall rounds half to even exactly, and failed trades are counted in the landed mean at what they were offered.
 
 ## Run it
 
 ```bash
 python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
+python3 -m dexlab run --config my_config.json --out fills.csv     # every SimConfig field, in JSON
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | python3 -m dexlab quote
 ```
 

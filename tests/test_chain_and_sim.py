@@ -123,5 +123,45 @@ class Shortfall(unittest.TestCase):
         self.assertGreater(s["mean_shortfall_bps_landed"], s["mean_shortfall_bps_filled"])
 
 
+class ScenarioKnobs(unittest.TestCase):
+    def test_a_config_round_trips_through_json_and_refuses_unknown_keys(self) -> None:
+        cfg = SimConfig(seed=1, slots=10, traders=3, spike_start_slot=2, spike_end_slot=4, drain_bps_per_slot=5)
+        self.assertEqual(SimConfig.from_json(cfg.to_json()), cfg)
+        with self.assertRaises(ValueError):
+            SimConfig.from_json('{"seed": 1, "slots": 1, "traders": 1, "colour": "red"}')
+        with self.assertRaises(ValueError):
+            SimConfig(seed=1, slots=1, traders=1, drain_bps_per_slot=10_000)
+
+    def test_the_cli_runs_a_config_file_like_the_same_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "c.json"
+            config.write_text(SimConfig(seed=5, slots=100, traders=8).to_json())
+            a, b = Path(tmp) / "a.csv", Path(tmp) / "b.csv"
+            base = [sys.executable, "-m", "dexlab", "run"]
+            subprocess.run([*base, "--config", str(config), "--out", str(a)], cwd=ROOT, check=True, capture_output=True)
+            flags = ["--seed", "5", "--slots", "100", "--traders", "8", "--out", str(b)]
+            subprocess.run([*base, *flags], cwd=ROOT, check=True, capture_output=True)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            missing = subprocess.run([*base, "--seed", "5"], cwd=ROOT, capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
+
+    def test_a_fee_spike_brings_more_and_higher_bids_only_inside_its_window(self) -> None:
+        cfg = SimConfig(seed=6, slots=60, traders=20, spike_start_slot=20, spike_end_slot=39,
+                        spike_submit_chance_per_mille=900, spike_priority_fee_max=100_000)
+        rows, _ = run(cfg)
+        inside = [r for r in rows if 20 <= int(r["submit_slot"]) <= 39]
+        outside = [r for r in rows if not 20 <= int(r["submit_slot"]) <= 39]
+        self.assertLessEqual(max(int(r["priority_fee"]) for r in outside), cfg.priority_fee_max)
+        self.assertGreater(max(int(r["priority_fee"]) for r in inside), cfg.priority_fee_max)
+        self.assertGreater(len(inside), len(outside))  # 20 spike slots outdraw 40 normal ones
+
+    def test_a_liquidity_drain_shrinks_the_pool_but_swaps_never_lower_k(self) -> None:
+        cfg = SimConfig(seed=7, slots=200, traders=10, drain_bps_per_slot=50)
+        rows, pool = run(cfg)  # run() raises if any single swap lowers k
+        s = summary(rows, pool, cfg.reserve_x * cfg.reserve_y)
+        self.assertFalse(s["k_never_fell"])
+        self.assertLess(pool.reserve_x, cfg.reserve_x // 2)  # 0.995 ** 200 is about 0.37
+
+
 if __name__ == "__main__":
     unittest.main()

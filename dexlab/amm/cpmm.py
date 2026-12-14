@@ -70,6 +70,19 @@ class ConstantProductPool:
         self._move(amount_in, amount_out, x_to_y)
         return amount_in
 
+    def remove_liquidity(self, share_bps: int) -> tuple[int, int]:
+        """Withdraw `share_bps` of each reserve, rounded down so the pool keeps any remainder, and return (x, y) removed.
+
+        Both sides shrink by the same share, so the price barely moves, but the pool gets shallower and k falls.
+        """
+        if not 0 < share_bps < BPS:
+            raise PoolError("share_bps must be in (0, 10000)")
+        dx = self.reserve_x * share_bps // BPS
+        dy = self.reserve_y * share_bps // BPS
+        self.reserve_x -= dx
+        self.reserve_y -= dy
+        return dx, dy
+
     def _move(self, amount_in: int, amount_out: int, x_to_y: bool) -> None:
         if x_to_y:
             self.reserve_x += amount_in

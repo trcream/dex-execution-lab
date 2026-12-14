@@ -108,14 +108,21 @@ python -m pytest
 
 ## Roadmap
 
-3. Bin-based pool: liquidity in discrete price bins with per-bin fees and a variable fee.
-4. Router: split one swap across several pools and multi-hop routes, checked against a brute-force optimum.
-5. Chain: a leader schedule, per-transaction compute requests, dropped transactions and deterministic replay of a whole
-   run.
-6. Generated market activity: arbitrage traders keeping pools aligned, noise traders and liquidity providers.
-7. Execution analyzer: a localhost dashboard showing pool depth, a slot timeline and each trade's cost split into fee,
-   price impact and price movement while waiting.
-8. A Rust core for the pools and the scheduler, behind the same tests, and a throughput target.
+Next, in order. Each milestone is done when its bar is met and tested.
+
+1. **Bin-based pool:** liquidity in discrete price bins, with a per-bin fee and a variable fee. *Bar:* 100,000 random
+   swaps match a `Fraction` reference, always rounded in the pool's favour, and no sequence of swaps creates value.
+2. **Router:** split one swap across several pools of different designs, including multi-hop routes. *Bar:* on 10,000
+   generated swaps across 6 pools, the split is within 0.1% of a brute-force optimum, and never worse than the best
+   single pool.
+3. **Chain replay:** a leader schedule, per-transaction compute requests, and dropped transactions. *Bar:* the same seed
+   reproduces every slot and every inclusion decision of a whole run, byte for byte.
+4. **Execution analyzer:** generated arbitrage traders, noise traders and liquidity providers, and a localhost dashboard
+   (plain HTML and JavaScript) showing pool depth, a slot timeline and each trade's cost. *Bar:* every trade's quoted
+   against realized price, landing delay, and cost split into fee, price impact and movement while waiting, adding up
+   to its total shortfall.
+5. **Rust core:** the pools and the scheduler in Rust (standard library only), called from Python over JSON lines or
+   `ctypes`. *Bar:* the same tests pass against it, and the scheduler handles 50,000 transactions per second.
 
 ## License
 

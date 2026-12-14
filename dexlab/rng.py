@@ -45,12 +45,19 @@ class Rng:
         return result
 
     def below(self, n: int) -> int:
-        """Return a uniform integer in [0, n) by rejection, so there is no modulo bias."""
+        """Return a uniform integer in [0, n) by rejection, so there is no modulo bias.
+
+        Up to 2**64 one 64-bit word is drawn per try; above it, as many words as cover n, joined into one integer.
+        """
         if n <= 0:
             raise ValueError("n must be positive")
-        limit = (1 << 64) - ((1 << 64) % n)
+        words = max(1, ((n - 1).bit_length() + 63) // 64)
+        span = 1 << (64 * words)
+        limit = span - span % n
         while True:
-            x = self.next_u64()
+            x = 0
+            for _ in range(words):
+                x = x << 64 | self.next_u64()
             if x < limit:
                 return x % n
 

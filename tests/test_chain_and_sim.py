@@ -60,6 +60,13 @@ class Determinism(unittest.TestCase):
         self.assertEqual(seq_a, [b.next_u64() for _ in range(100)])
         self.assertNotEqual(seq_a, [c.next_u64() for _ in range(100)])
 
+    def test_below_handles_ranges_wider_than_64_bits(self) -> None:
+        rng = Rng(1)
+        draws = [rng.below(10**30) for _ in range(2_000)]
+        self.assertTrue(all(0 <= d < 10**30 for d in draws))
+        self.assertGreater(max(draws), 10**29)  # values above 2**64 actually occur
+        self.assertEqual(Rng(5).below(1 << 64), Rng(5).next_u64())  # exactly 2**64 still takes one word
+
     def test_two_runs_from_one_seed_are_byte_identical(self) -> None:
         cfg = SimConfig(seed=9, slots=200, traders=12)
         self.assertEqual(fills_csv(run(cfg)[0]), fills_csv(run(cfg)[0]))

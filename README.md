@@ -10,9 +10,10 @@ explained.
 
 ## What it does today
 
-- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four
-  fee tiers: 1, 5, 30 or 100 basis points. Swaps can fix the input (the output rounds down) or the output (the input rounds up). Each is one
-  division at the end, rounded in the pool's favour, so a trader never receives more or pays less than the exact curve.
+- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four fee
+  tiers: 1, 5, 30 or 100 basis points. Swaps can fix the input (the output rounds down) or the output (the input rounds
+  up). Each is one division at the end, rounded in the pool's favour, so a trader never receives more or pays less than
+  the exact curve.
   An exact-input swap can be given a minimum output, and an exact-output swap a maximum input; outside it the swap is
   refused and the pool left unchanged.
 - **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to

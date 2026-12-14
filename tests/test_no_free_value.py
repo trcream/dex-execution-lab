@@ -18,8 +18,10 @@ from dexlab.rng import Rng
 try:
     from hypothesis import given, settings
     from hypothesis import strategies as st
+
+    HAVE_HYPOTHESIS = True
 except ImportError:  # the standard-library run: the seeded loop below still checks the property
-    given = None
+    HAVE_HYPOTHESIS = False
 
 # One swap: (x_to_y, exact_out, size in thousandths). Exact input pays size/1000 of the input reserve (up to 3x it);
 # exact output asks for size/1000 of the output reserve (always below the whole reserve).
@@ -72,8 +74,8 @@ class NoFreeValue(unittest.TestCase):
             ops = [(rng.chance(1, 2), rng.chance(1, 2), rng.between(1, 3_000)) for _ in range(rng.between(1, 20))]
             self.check(rng.between(1, 50), rng.between(1, 50), FEE_TIERS_BPS[rng.below(len(FEE_TIERS_BPS))], ops)
 
-    if given is not None:
-
+    @unittest.skipUnless(HAVE_HYPOTHESIS, "hypothesis is not installed (pip install it from vendor/wheels)")
+    def test_hypothesis_finds_no_sequence_that_gains(self) -> None:
         @settings(max_examples=500, derandomize=True, database=None, deadline=None)
         @given(
             reserve_x=st.integers(1, 10**18),
@@ -81,11 +83,10 @@ class NoFreeValue(unittest.TestCase):
             fee_bps=st.sampled_from(FEE_TIERS_BPS),
             ops=st.lists(st.tuples(st.booleans(), st.booleans(), st.integers(1, 3_000)), min_size=1, max_size=30),
         )
-        def test_hypothesis_finds_no_sequence_that_gains(
-            self, reserve_x: int, reserve_y: int, fee_bps: int, ops: list[Op]
-        ) -> None:
+        def search(reserve_x: int, reserve_y: int, fee_bps: int, ops: list[Op]) -> None:
             self.check(reserve_x, reserve_y, fee_bps, ops)
 
+        search()
 
 if __name__ == "__main__":
     unittest.main()

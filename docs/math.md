@@ -82,6 +82,27 @@ Every quote and swap rounds once, at the end, in the pool's favour:
 So a trader never receives more than the curve gives, and never pays less than it asks. Rounding the fee, the effective
 input or any partial product separately could round in the trader's favour, so the code never does.
 
+## No free value
+
+Claim: whatever sequence of swaps a trader runs against one pool, their net change in tokens, valued at the pool's
+starting price, is never positive.
+
+Let the pool start at `(x0, y0)` with `k0 = x0 * y0` and price `p = y0 / x0` (Y per X). Every swap leaves `k` no lower
+(the fee stays in, and every rounding favours the pool), so the pool ends at some `(x1, y1)` with `x1 * y1 >= k0`.
+
+Value a pool's holdings at the fixed price `p`: `V(x, y) = p * x + y`. On a curve `x * y = k`, `V` is smallest where the
+curve's slope equals `-p`, and that minimum is `2 * sqrt(k * p)` (by AM-GM: `p * x + y >= 2 * sqrt(p * x * y)`). The
+starting point is exactly that point on its own curve, since `p * x0 = y0`, so `V(x0, y0) = 2 * sqrt(k0 * p)`. Then
+
+    V(x1, y1) >= 2 * sqrt(x1 * y1 * p) >= 2 * sqrt(k0 * p) = V(x0, y0)
+
+The pool's holdings are worth no less at the starting price, so the trader's net change `(dx, dy) = (x0 - x1, y0 - y1)`
+is worth no more than zero: `p * dx + dy <= 0`, or in integers, `dx * y0 + dy * x0 <= 0`. In particular a trader can
+never end with more of one token and no less of the other.
+
+Valued at the final price instead, a trader can come out ahead: moving the price and holding the other token is worth
+more at the new price. That's why the claim fixes the starting price.
+
 ## Measuring shortfall
 
 A trader is quoted `q` when they submit and offered `o` when the transaction lands. The shortfall in basis points is
@@ -101,3 +122,5 @@ landed transactions isn't flattered by dropping the worst ones.
 - `k` never decreases over thousands of random swaps.
 - A round trip (X to Y, then all of that Y back to X) never returns more X than was paid.
 - Shortfall rounds half to even (`tests/test_chain_and_sim.py`), and failed trades count in the landed mean.
+- No sequence of swaps (either direction, exact input or output, any tier) gains value at the starting price
+  (`tests/test_no_free_value.py`): a seeded loop always, plus a hypothesis search when hypothesis is installed.

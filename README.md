@@ -30,6 +30,10 @@ explained.
   the exact answer rounded up and the smallest input that reaches the output, on 5,000 random swaps each.
 - Pool output equals the exact rational answer (`fractions.Fraction`, `tests/reference.py`) rounded down, on 2,000
   random swaps in-process and 10,000 more through the CLI's `quote` command.
+- No free value (`tests/test_no_free_value.py`): no sequence of swaps, in either direction, exact input or exact output,
+  on any tier, leaves the trader better off at the pool's starting price. A seeded loop runs 6,000 sequences, on large
+  pools and on tiny ones where rounding matters most. With hypothesis installed, it also searches 500 generated cases,
+  deterministically (`derandomize=True`).
 - `k` never falls over 5,000 random swaps, and a round trip (X to Y and back) never returns more than was paid.
 - Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
   and refuses any other fee.
@@ -72,8 +76,8 @@ python -m pytest
 
 ## Roadmap
 
-1. Constant-product pool hardened: standard fee tiers, a written rounding-direction contract for every quote and swap,
-   and a property test (hypothesis) that no sequence of swaps creates value.
+1. Done: constant-product pool hardened with fee tiers, a rounding-direction contract for every quote and swap, and a
+   property test that no sequence of swaps creates value.
 2. Concentrated-liquidity pool: liquidity in price ranges with ticks, fee growth and positions, checked against the
    published formulas.
 3. Bin-based pool: liquidity in discrete price bins with per-bin fees and a variable fee.

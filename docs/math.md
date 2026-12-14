@@ -192,6 +192,48 @@ A swap is a loop of steps. Each step targets the next initialized tick in the di
    including rounding dust, is the fee.
 4. On reaching a tick, cross it: add its net liquidity when moving up, subtract it when moving down.
 
+## Positions and crossing ticks
+
+Each tick stores `liquidity_net`: the liquidity that becomes active when the price crosses it upward. A position
+`[lower, upper)` with liquidity `L` adds `+L` at `lower` and `-L` at `upper`. The pool's active liquidity is the sum of
+`liquidity_net` over all ticks at or below the current tick. Crossing a tick upward adds its net; crossing downward
+subtracts it. The pool keeps one number up to date instead of re-summing positions.
+
+The current tick is the largest tick whose price is at or below the pool price. When a downward swap lands exactly on a
+tick, it crosses it at once and the current tick becomes one below. So a position counts as active when its range
+covers the price just above the pool price (when moving up) or just below it (when moving down). The tests check that
+rule against every swap step.
+
+## Fee growth
+
+When a step charges fee `F` with active liquidity `L`, every active unit of liquidity earns `F / L`. Adding that to
+each active position on every step would cost one update per position per step. Instead the pool keeps a running total
+`G`, the fee per unit of liquidity earned since the start (in `2^128` fixed point, rounded down), and each tick keeps
+`G_out`, the part of `G` earned on the far side of it from the current price.
+
+When the price crosses a tick, the near side and far side swap, so `G_out` becomes `G - G_out`. A tick created below or
+at the current tick starts with `G_out = G` (as if all past growth happened below it). One created above starts at 0.
+Either choice works, because only differences are ever used.
+
+For a range `[lower, upper)`:
+
+    below = G_out(lower)       if the current tick >= lower, else G - G_out(lower)
+    above = G_out(upper)       if the current tick <  upper, else G - G_out(upper)
+    inside = G - below - above
+
+A position remembers `inside` from its last update. When it's next touched (a deposit, withdrawal or collect), it's
+owed `L * (inside_now - inside_then) / 2^128`, rounded down. That's its exact share of every fee since then, less
+rounding under one unit per collection plus `L / 2^128` per step. The tests compare every position's fees with that
+exact sum, and check that fees paid out never exceed fees taken.
+
+## No free value, again
+
+At a fixed price `p`, each position's holdings are worth least when the pool price is `p` itself. That's the same
+argument as for the constant-product curve, applied to each range. Fees only add to what the pool holds. So, as with
+the constant-product pool, no sequence of swaps gains value at the starting price, and the tests check that too. They
+also check that after any swaps every position can withdraw everything and collect its fees without the pool's balance
+of either token going negative.
+
 ## Rounding contract for the concentrated pool
 
 Every result is one division, rounded in the pool's favour:
@@ -203,3 +245,4 @@ Every result is one division, rounded in the pool's favour:
 | the price after X in (it falls) | up: falls as little as possible |
 | the price after Y in (it rises) | down: rises as little as possible |
 | the fee when a step reaches its target | up |
+| fee growth per unit of liquidity, and a position's fees | down |

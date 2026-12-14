@@ -1,0 +1,15 @@
+{
+  "transactions": 1988,
+  "by_status": {
+    "failed_min_out": 5,
+    "filled": 1983
+  },
+  "mean_landing_delay_slots": 0.0,
+  "mean_shortfall_bps_filled": -1.144,
+  "mean_shortfall_bps_landed": -0.994,
+  "k_start": 50000000000000000000000000,
+  "k_end": 50024411929718845762520637,
+  "k_never_fell": true,
+  "reserve_x_end": 976117252461,
+  "reserve_y_end": 51248363660817
+}

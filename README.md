@@ -23,7 +23,11 @@ explained.
   slippage tolerance, and land some slots later. Each transaction is written to CSV with its quoted and realized output,
   landing slot and status. A summary goes to stdout. A run is set by flags or by a JSON config (`--config`), which can
   also set the priority-fee range, a window of surging demand and bids (a fee spike), and a liquidity provider
-  withdrawing a share of both reserves every slot (a drain).
+  withdrawing a share of both reserves every slot (a drain). Trades are sized from the pool's current reserves, or
+  from its starting reserves so traders keep their size while a pool drains.
+- **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): five named runs (calm, volatile,
+  liquidity drain, priority-fee spike, congested chain), each with its config, fills CSV and summary saved as golden
+  outputs. `data/README.md` lists each seed and how to replay it.
 - **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
   gives the same CSV byte for byte.
 
@@ -45,6 +49,8 @@ explained.
 - The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
 - A config file round-trips through JSON and runs exactly like the same flags; a fee spike raises bids and submissions
   only inside its window; a drain shrinks the pool while no single swap lowers k.
+- Every file in `data/` regenerates byte for byte from `scripts/make_data.py`, the CLI replays each scenario from its
+  config to the same fills and summary, and `data/` stays under 50 MB.
 - Shortfall rounds half to even exactly, and failed trades are counted in the landed mean at what they were offered.
 
 ## Run it

@@ -1,0 +1,20 @@
+{
+  "compute_limit": 1200000,
+  "drain_bps_per_slot": 20,
+  "fee_bps": 30,
+  "max_trade_bps_of_reserve": 50,
+  "priority_fee_max": 10000,
+  "reserve_x": 1000000000000,
+  "reserve_y": 50000000000000,
+  "seed": 103,
+  "size_from_start_reserves": true,
+  "slippage_bps": 100,
+  "slots": 500,
+  "spike_end_slot": -1,
+  "spike_priority_fee_max": 10000,
+  "spike_start_slot": -1,
+  "spike_submit_chance_per_mille": 300,
+  "submit_chance_per_mille": 300,
+  "traders": 30,
+  "ttl_slots": 4
+}

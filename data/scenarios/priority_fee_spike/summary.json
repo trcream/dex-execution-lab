@@ -1,0 +1,17 @@
+{
+  "transactions": 7999,
+  "by_status": {
+    "expired": 2639,
+    "failed_min_out": 891,
+    "filled": 4455,
+    "pending": 14
+  },
+  "mean_landing_delay_slots": 0.297,
+  "mean_shortfall_bps_filled": -27.046,
+  "mean_shortfall_bps_landed": 1.303,
+  "k_start": 50000000000000000000000000,
+  "k_end": 51687518025385006769831050,
+  "k_never_fell": true,
+  "reserve_x_end": 976083772930,
+  "reserve_y_end": 52953977372485
+}

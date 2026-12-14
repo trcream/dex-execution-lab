@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
 .venv*/
-fills*.csv
+/fills*.csv
 .pytest_cache/
 .hypothesis/

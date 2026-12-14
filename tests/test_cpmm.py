@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dexlab.amm import FEE_TIERS_BPS, ConstantProductPool, PoolError, quote_exact_in
+from dexlab.amm import FEE_TIERS_BPS, ConstantProductPool, PoolError, quote_exact_in, quote_exact_out
 from dexlab.rng import Rng
 
-from tests.reference import exact_out
+from tests.reference import exact_in_for_out, exact_out
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,6 +90,56 @@ class Properties(unittest.TestCase):
             ConstantProductPool(1, 1, 0)
         with self.assertRaises(PoolError):
             ConstantProductPool(1, 1, 30).quote_exact_in(0, x_to_y=True)
+
+
+class RoundingContract(unittest.TestCase):
+    """Exact input rounds the output down; exact output rounds the input up. Both favour the pool, by under one unit."""
+
+    def test_exact_out_input_is_the_exact_answer_rounded_up(self) -> None:
+        rng = Rng(31)
+        for _ in range(5_000):
+            x, y = rng.between(2, 10**18), rng.between(2, 10**18)
+            o = rng.between(1, y - 1)
+            tier = FEE_TIERS_BPS[rng.below(len(FEE_TIERS_BPS))]
+            paid = quote_exact_out(x, y, o, tier)
+            exact = exact_in_for_out(x, y, o, tier)
+            self.assertTrue(0 <= paid - exact < 1, (x, y, o, tier))
+
+    def test_exact_out_is_the_smallest_input_that_reaches_the_output(self) -> None:
+        rng = Rng(37)
+        for _ in range(5_000):
+            x, y = rng.between(2, 10**12), rng.between(2, 10**12)
+            o = rng.between(1, y - 1)
+            tier = FEE_TIERS_BPS[rng.below(len(FEE_TIERS_BPS))]
+            paid = quote_exact_out(x, y, o, tier)
+            self.assertGreaterEqual(quote_exact_in(x, y, paid, tier), o)
+            if paid > 1:
+                self.assertLess(quote_exact_in(x, y, paid - 1, tier), o)
+
+    def test_swap_exact_out_moves_exactly_what_it_reports(self) -> None:
+        pool = ConstantProductPool(1_000_000, 1_000_000, 30)
+        k = pool.k
+        paid = pool.swap_exact_out(996, x_to_y=True)
+        self.assertEqual(paid, quote_exact_out(1_000_000, 1_000_000, 996, 30))
+        self.assertEqual((pool.reserve_x, pool.reserve_y), (1_000_000 + paid, 1_000_000 - 996))
+        self.assertGreaterEqual(pool.k, k)
+        paid_back = pool.swap_exact_out(500, x_to_y=False)
+        self.assertEqual(pool.reserve_x, 1_000_000 + paid - 500)
+        self.assertEqual(pool.reserve_y, 1_000_000 - 996 + paid_back)
+
+    def test_max_in_refuses_and_leaves_the_pool_unchanged(self) -> None:
+        pool = ConstantProductPool(1_000_000, 1_000_000, 30)
+        need = pool.quote_exact_out(996, x_to_y=True)
+        with self.assertRaises(PoolError):
+            pool.swap_exact_out(996, x_to_y=True, max_in=need - 1)
+        self.assertEqual((pool.reserve_x, pool.reserve_y), (1_000_000, 1_000_000))
+        self.assertEqual(pool.swap_exact_out(996, x_to_y=True, max_in=need), need)
+
+    def test_an_output_outside_the_reserve_is_refused(self) -> None:
+        pool = ConstantProductPool(1_000, 1_000, 30)
+        for bad in (0, -1, 1_000, 1_001):
+            with self.assertRaises(PoolError):
+                pool.quote_exact_out(bad, x_to_y=True)
 
 
 class FeeTiers(unittest.TestCase):

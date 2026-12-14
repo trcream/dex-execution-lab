@@ -11,8 +11,10 @@ explained.
 ## What it does today
 
 - **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four
-  fee tiers: 1, 5, 30 or 100 basis points. The output is computed with a single division that rounds down, so a trader never receives more than the
-  exact answer. A swap can be given a minimum output and is refused below it, leaving the pool unchanged.
+  fee tiers: 1, 5, 30 or 100 basis points. Swaps can fix the input (the output rounds down) or the output (the input rounds up). Each is one
+  division at the end, rounded in the pool's favour, so a trader never receives more or pays less than the exact curve.
+  An exact-input swap can be given a minimum output, and an exact-output swap a maximum input; outside it the swap is
+  refused and the pool left unchanged.
 - **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
   a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
   slot.
@@ -24,6 +26,8 @@ explained.
 
 ## What the tests check
 
+- The rounding contract (`docs/math.md`): exact-input outputs are the exact answer rounded down, exact-output inputs
+  the exact answer rounded up and the smallest input that reaches the output, on 5,000 random swaps each.
 - Pool output equals the exact rational answer (`fractions.Fraction`, `tests/reference.py`) rounded down, on 2,000
   random swaps in-process and 10,000 more through the CLI's `quote` command.
 - `k` never falls over 5,000 random swaps, and a round trip (X to Y and back) never returns more than was paid.

@@ -9,9 +9,21 @@ import unittest
 from math import isqrt
 from pathlib import Path
 
+from dexlab.amm import ConstantProductPool
 from dexlab.chain import Chain, Tx
 from dexlab.rng import Rng
-from dexlab.sim import SimConfig, concentrated_pool, fills_csv, run, shortfall_bps, sizing_reserves, summary
+from dexlab.sim import (
+    SimConfig,
+    concentrated_pool,
+    fills_csv,
+    format_e9,
+    pool_price_e9,
+    prices_csv,
+    run,
+    shortfall_bps,
+    sizing_reserves,
+    summary,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -230,6 +242,36 @@ class EitherPool(unittest.TestCase):
             self.assertNotEqual(subprocess.run(bad, cwd=ROOT, capture_output=True).returncode, 0)
         with self.assertRaises(ValueError):
             SimConfig(seed=1, slots=1, traders=1, pool_type="order_book")
+
+
+class PricePerSlot(unittest.TestCase):
+    def test_on_slot_sees_every_slot_and_does_not_change_the_run(self) -> None:
+        cfg = SimConfig(seed=2, slots=50, traders=6)
+        seen: list[tuple[int, int, int]] = []
+        rows, pool = run(cfg, on_slot=lambda slot, p: seen.append((slot, p.reserve_x, p.reserve_y)))
+        self.assertEqual([s[0] for s in seen], list(range(50)))
+        self.assertEqual(seen[-1][1:], (pool.reserve_x, pool.reserve_y))
+        self.assertEqual(fills_csv(rows), fills_csv(run(cfg)[0]))
+
+    def test_prices_are_exact_and_formatted_without_floats(self) -> None:
+        self.assertEqual(format_e9(50 * 10**9), "50.000000000")
+        self.assertEqual(format_e9(123_456_789), "0.123456789")
+        cfg = SimConfig(seed=1, slots=1, traders=1)
+        concentrated = concentrated_pool(SimConfig(seed=1, slots=1, traders=1, pool_type="concentrated"))
+        self.assertEqual(pool_price_e9(concentrated) // 10**6, 49_999)  # the root is rounded down: just under 50
+        self.assertEqual(pool_price_e9(ConstantProductPool(cfg.reserve_x, cfg.reserve_y, 30)), 50 * 10**9)
+        self.assertEqual(prices_csv([(0, 50 * 10**9), (1, 51_500_000_000)]), "slot,price\n0,50.000000000\n1,51.500000000\n")
+
+    def test_the_cli_writes_one_price_per_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out, prices = Path(tmp) / "f.csv", Path(tmp) / "p.csv"
+            for kind in ("constant_product", "concentrated"):
+                cmd = [sys.executable, "-m", "dexlab", "run", "--seed", "4", "--slots", "30", "--traders", "5",
+                       "--pool", kind, "--out", str(out), "--prices-out", str(prices)]
+                subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+                lines = prices.read_text().splitlines()
+                self.assertEqual(lines[0], "slot,price")
+                self.assertEqual([int(line.split(",")[0]) for line in lines[1:]], list(range(30)))
 
 
 if __name__ == "__main__":

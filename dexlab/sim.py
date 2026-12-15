@@ -17,6 +17,7 @@ import json
 from fractions import Fraction
 from dataclasses import asdict, dataclass, fields
 
+from collections.abc import Callable
 from math import isqrt
 
 from dexlab.amm import ConstantProductPool, PoolError
@@ -159,8 +160,31 @@ def make_pool(cfg: SimConfig) -> Pool:
     return ConstantProductPool(cfg.reserve_x, cfg.reserve_y, cfg.fee_bps)
 
 
-def run(cfg: SimConfig) -> tuple[list[dict[str, object]], Pool]:
-    """Run the simulation and return one row per transaction plus the final pool."""
+def pool_price_e9(pool: Pool) -> int:
+    """The pool's marginal price, Y per X, times 10**9 and rounded down: reserve_y / reserve_x for a constant-product
+    pool, sqrt_price**2 / 2**192 for a concentrated one."""
+    if isinstance(pool, ConstantProductPool):
+        return pool.reserve_y * 10**9 // pool.reserve_x
+    return pool.sqrt_price * pool.sqrt_price * 10**9 >> 192
+
+
+def format_e9(value: int) -> str:
+    """An integer times 10**9 as a fixed nine-decimal string, without floats: 50000000000 -> "50.000000000"."""
+    return f"{value // 10**9}.{value % 10**9:09d}"
+
+
+def prices_csv(prices: list[tuple[int, int]]) -> str:
+    """(slot, price_e9) pairs as CSV: the pool price at the end of each slot."""
+    return "slot,price\n" + "".join(f"{slot},{format_e9(p)}\n" for slot, p in prices)
+
+
+def run(
+    cfg: SimConfig, on_slot: Callable[[int, Pool], None] | None = None
+) -> tuple[list[dict[str, object]], Pool]:
+    """Run the simulation and return one row per transaction plus the final pool.
+
+    `on_slot(slot, pool)` is called after each slot is produced, with the pool as it stands at the end of that slot.
+    """
     rng = Rng(cfg.seed)
     pool = make_pool(cfg)
     constant_product = isinstance(pool, ConstantProductPool)
@@ -237,6 +261,8 @@ def run(cfg: SimConfig) -> tuple[list[dict[str, object]], Pool]:
             chain.submit(tx)
             next_id += 1
         _record_expiries(chain.produce_slot(execute), results)
+        if on_slot is not None:
+            on_slot(chain.slot - 1, pool)
     return [results[i] for i in sorted(results)], pool
 
 

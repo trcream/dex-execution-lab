@@ -33,7 +33,8 @@ explained.
   withdrawing a share of both reserves every slot (a drain). Trades are sized from the pool's current reserves, or
   from its starting reserves so traders keep their size while a pool drains. A run uses either pool (`--pool
   constant_product` or `--pool concentrated`). The concentrated pool starts at the same price with a full-range
-  position and four nested ranges: 1.5 times the depth at the price, using fewer tokens.
+  position and four nested ranges: 1.5 times the depth at the price, using fewer tokens. `--prices-out` also
+  writes the pool's price (Y per X, nine decimals, exact) at the end of every slot.
 - **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): six named runs (calm, volatile,
   liquidity drain, priority-fee spike, congested chain, and the default market on a concentrated pool), each with its
   config, fills CSV and summary saved as golden outputs. `data/README.md` lists each seed and how to replay it.
@@ -59,7 +60,8 @@ explained.
   - every position's fees equal its exact share of each step's fee, less under 2 units, and never more in total;
   - swap output never beats an exact walk of the same swap, and is within a few units of input of it;
   - quotes match swaps and change nothing, no sequence of swaps gains value, and every position can always withdraw.
-- Either pool runs through the simulator and CLI, deterministically.
+- Either pool runs through the simulator and CLI, deterministically. The per-slot price file has one exact price per slot, and
+  watching the slots doesn't change the run.
 - Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
   and refuses any other fee.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.

@@ -1,4 +1,4 @@
-"""A local results viewer for the DEX lab: `python app.py`, then open http://127.0.0.1:8765.
+"""A local results viewer for the DEX lab: `.venv/bin/python app.py`, then open http://127.0.0.1:8765.
 
 - `/` lists every scenario in data/scenarios with its summary numbers, and has a form to run the simulator.
 - `/scenario/<name>` shows one scenario: its summary, config, the first 200 transactions and a chart of the pool price

@@ -1,11 +1,11 @@
 """Generate data/scenarios/: five named market scenarios, each a config plus its fills and summary as golden outputs.
 
-    python3 scripts/make_data.py                 # rewrite data/scenarios/
-    python3 scripts/make_data.py --out-dir DIR   # write somewhere else (the regeneration test does this)
+    .venv/bin/python scripts/make_data.py                 # rewrite data/scenarios/
+    .venv/bin/python scripts/make_data.py --out-dir DIR   # write somewhere else (the regeneration test does this)
 
 Every file comes from the configs below through the simulator, so the same code writes the same bytes. Each scenario
 directory holds:
-    config.json   every SimConfig field; `python3 -m dexlab run --config <it>` replays the run
+    config.json   every SimConfig field; `.venv/bin/python -m dexlab run --config <it>` replays the run
     fills.csv     one row per transaction, exactly as the CLI writes it
     summary.json  the CLI's summary, exactly as it prints it
     prices.csv    the pool price at the end of every slot, exactly as `--prices-out` writes it

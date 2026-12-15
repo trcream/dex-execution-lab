@@ -60,8 +60,8 @@ explained.
   - every position's fees equal its exact share of each step's fee, less under 2 units, and never more in total;
   - swap output never beats an exact walk of the same swap, and is within a few units of input of it;
   - quotes match swaps and change nothing, no sequence of swaps gains value, and every position can always withdraw.
-- The viewer (`tests/test_viewer.py`) starts on a free port and from `python app.py`. Its home and scenario pages
-  carry exactly the numbers in `data/scenarios`, and large integers arrive as exact digits. Its Run form gives the
+- The viewer (`tests/test_viewer.py`) starts on a free port and from `.venv/bin/python app.py`. Its home and scenario
+  pages carry exactly the numbers in `data/scenarios`, and large integers arrive as exact digits. Its Run form gives the
   same summary as the CLI for the same settings, and refuses bad settings with a message. The page loads nothing from
   outside.
 - Either pool runs through the simulator and CLI, deterministically. The per-slot price file has one exact price per slot, and
@@ -80,10 +80,10 @@ explained.
 ## Run it
 
 ```bash
-python3 -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
-python3 -m dexlab run --seed 1 --slots 500 --traders 40 --pool concentrated --out fills.csv
-python3 -m dexlab run --config my_config.json --out fills.csv     # every SimConfig field, in JSON
-echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | python3 -m dexlab quote
+.venv/bin/python -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
+.venv/bin/python -m dexlab run --seed 1 --slots 500 --traders 40 --pool concentrated --out fills.csv
+.venv/bin/python -m dexlab run --config my_config.json --out fills.csv     # every SimConfig field, in JSON
+echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | .venv/bin/python -m dexlab quote
 ```
 
 A concentrated-pool run can also record `failed_liquidity`: the swap would have run the price off the end of the tick
@@ -96,7 +96,7 @@ trades that moved most against the trader fail their minimum and would otherwise
 ## See it
 
 ```bash
-python3 app.py          # then open http://127.0.0.1:8765
+.venv/bin/python app.py          # then open http://127.0.0.1:8765
 ```
 
 A local results viewer, standard library only, serving one plain HTML page with no outside resources:
@@ -112,24 +112,26 @@ The viewer computes nothing itself; every number is read from the files the simu
 JavaScript, such as k, are shown as exact digits. It shows results only: the cost breakdown, depth view and slot
 timeline are the execution analyzer, on the roadmap.
 
+Each repo uses exactly one virtualenv, `.venv`, on Python 3.12, and every command runs with `.venv/bin/python`.
+Create it once (the only command that names another interpreter):
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --no-index --only-binary=:all: --find-links vendor/wheels pytest hypothesis
+```
+
 ## Test it (offline)
 
-The code and the tests use only the Python standard library (3.12 or newer), so they run with no install and no network:
+The code and the tests use only the Python standard library, so they run with no install and no network:
 
 ```bash
-python3 -m unittest discover -s tests -t .
+.venv/bin/python -m unittest discover -s tests -t .
 ```
 
-pytest runs the same tests (`python3 -m pytest`). For an offline Linux x86_64 machine, the repo carries the wheels for
-pytest and hypothesis and their dependencies, built for Python 3.12, in `vendor/wheels`:
-
-```bash
-python3.12 -m venv .venv && . .venv/bin/activate
-pip install --no-index --find-links vendor/wheels pytest hypothesis
-python -m pytest
-```
-
-`scripts/vendor_wheels.sh` refreshes them, on a machine with internet.
+pytest runs the same tests (`.venv/bin/python -m pytest`). The repo carries the wheels for pytest and hypothesis and
+their dependencies in `vendor/wheels`, built for Linux x86_64 and Python 3.12, so the install above works on the offline
+desktop. (The hypothesis wheel contains compiled Linux code, so it won't install on other platforms; there its test
+shows as skipped, with the reason.) `scripts/vendor_wheels.sh` refreshes the wheels, on a machine with internet.
 
 ## Roadmap
 

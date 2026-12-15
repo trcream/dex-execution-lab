@@ -6,7 +6,7 @@ Everything here is generated from a seed by `scripts/make_data.py`. None of it i
 To rewrite all of it:
 
 ```bash
-python3 scripts/make_data.py
+.venv/bin/python scripts/make_data.py
 ```
 
 ## scenarios/
@@ -21,7 +21,7 @@ Six named market scenarios. Each folder holds:
 Any one replays exactly from its config with the CLI. For example:
 
 ```bash
-python3 -m dexlab run --config data/scenarios/calm/config.json --out calm_fills.csv \
+.venv/bin/python -m dexlab run --config data/scenarios/calm/config.json --out calm_fills.csv \
   --prices-out calm_prices.csv > calm_summary.json
 ```
 

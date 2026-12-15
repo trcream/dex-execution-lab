@@ -8,6 +8,7 @@ directory holds:
     config.json   every SimConfig field; `python3 -m dexlab run --config <it>` replays the run
     fills.csv     one row per transaction, exactly as the CLI writes it
     summary.json  the CLI's summary, exactly as it prints it
+    prices.csv    the pool price at the end of every slot, exactly as `--prices-out` writes it
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from dexlab.sim import SimConfig, fills_csv, run, summary  # noqa: E402
+from dexlab.sim import SimConfig, fills_csv, pool_price_e9, prices_csv, run, summary  # noqa: E402
 
 SCENARIOS: dict[str, SimConfig] = {
     # A deep pool on the 5 bps tier, small trades, light traffic, tight slippage: quotes hold.
@@ -60,12 +61,14 @@ SCENARIOS: dict[str, SimConfig] = {
 
 def scenario_files(cfg: SimConfig) -> dict[str, str]:
     """The three files for one scenario, as text."""
-    rows, pool = run(cfg)
+    prices: list[tuple[int, int]] = []
+    rows, pool = run(cfg, on_slot=lambda slot, p: prices.append((slot, pool_price_e9(p))))
     stats = summary(rows, pool, cfg.reserve_x * cfg.reserve_y)
     return {
         "config.json": cfg.to_json(),
         "fills.csv": fills_csv(rows),
         "summary.json": json.dumps(stats, indent=2) + "\n",
+        "prices.csv": prices_csv(prices),
     }
 
 

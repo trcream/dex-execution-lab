@@ -25,7 +25,7 @@ class GeneratedData(unittest.TestCase):
             )
             fresh = files_under(Path(tmp))
             self.assertEqual(fresh, files_under(SCENARIOS))  # no file missing, none left over
-            self.assertEqual(len(fresh), 18)
+            self.assertEqual(len(fresh), 24)
             for rel in sorted(fresh):
                 self.assertEqual((Path(tmp) / rel).read_bytes(), (SCENARIOS / rel).read_bytes(), rel)
 
@@ -33,8 +33,11 @@ class GeneratedData(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for folder in sorted(p for p in SCENARIOS.iterdir() if p.is_dir()):
                 out = Path(tmp) / f"{folder.name}.csv"
-                cmd = [sys.executable, "-m", "dexlab", "run", "--config", str(folder / "config.json"), "--out", str(out)]
+                prices = Path(tmp) / f"{folder.name}_prices.csv"
+                cmd = [sys.executable, "-m", "dexlab", "run", "--config", str(folder / "config.json"), "--out", str(out),
+                       "--prices-out", str(prices)]
                 done = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+                self.assertEqual(prices.read_bytes(), (folder / "prices.csv").read_bytes(), folder.name)
                 self.assertEqual(out.read_bytes(), (folder / "fills.csv").read_bytes(), folder.name)
                 self.assertEqual(done.stdout, (folder / "summary.json").read_bytes(), folder.name)
 

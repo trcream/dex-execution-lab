@@ -15,15 +15,17 @@ Six named market scenarios. Each folder holds:
 
 - `config.json`: every simulator setting for the run, seed included;
 - `fills.csv`: one row per transaction (columns as in the main README);
-- `summary.json`: the run's summary.
+- `summary.json`: the run's summary;
+- `prices.csv`: the pool price (Y per X, nine decimals) at the end of every slot.
 
 Any one replays exactly from its config with the CLI. For example:
 
 ```bash
-python3 -m dexlab run --config data/scenarios/calm/config.json --out calm_fills.csv > calm_summary.json
+python3 -m dexlab run --config data/scenarios/calm/config.json --out calm_fills.csv \
+  --prices-out calm_prices.csv > calm_summary.json
 ```
 
-writes the same `fills.csv` and `summary.json`, byte for byte.
+writes the same `fills.csv`, `prices.csv` and `summary.json`, byte for byte.
 
 | Scenario | Seed | Slots | Traders | Fee tier | What's different from the defaults |
 |---|---|---|---|---|---|

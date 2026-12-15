@@ -1,6 +1,66 @@
+# Python
 __pycache__/
-*.pyc
-.venv*/
-/fills*.csv
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
 .pytest_cache/
 .hypothesis/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments and Python version managers
+.venv*/
+venv*/
+env/
+.python-version
+.uv/
+__pypackages__/
+
+# Node, if a UI tool ever gets installed
+node_modules/
+npm-debug.log*
+.npm/
+
+# Rust (the planned core)
+target/
+**/*.rs.bk
+
+# Run output and scratch: generated runs go to tmp/ or out/, never the repo root
+/tmp/
+/out/
+/runs/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+!data/**/*.sqlite
+
+# Secrets and local config: never commit any
+.env
+.env.*
+*.pem
+*.key
+secrets*
+
+# Editors and OS
+.vscode/
+.idea/
+.cursor/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Claude Code's local settings for this folder live one level up, never inside a repo
+.claude/
+
+# This repo
+/fills*.csv

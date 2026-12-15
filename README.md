@@ -1,47 +1,69 @@
 # DEX execution lab
 
-A lab for measuring what a swap on a decentralized exchange really costs. It runs on one machine, with no network:
-a simulated slot-based chain, AMM pools in exact integer math, and generated traders.
+Measures what a swap on a decentralized exchange really costs, with a simulated chain and AMM pools in exact integer math.
 
-The price you're quoted isn't always the price you get. Between the quote and the fill, other swaps move the pool, your
+## Overview
+
+A single-machine lab for decentralized-exchange execution. It runs generated traders against AMM pools through a
+simulated slot-based chain, where priority fees and a compute limit decide which transactions land and when. Every
+transaction's quoted output is recorded beside what it actually received, all from a seed, with no network.
+
+## Why it matters
+
+The price a trader is quoted is not the price they get. Between the quote and the fill, other swaps move the pool, the
 transaction competes on priority fee for limited room in each slot, and it may land late, fail its minimum output or
-expire. This project models each of those pieces exactly and deterministically, so every cost can be measured and
-explained.
+expire. Pool depth and fee tier change how much each of those costs. Most backtests price a trade at the quote and
+ignore all of it, so a strategy that works on paper can lose money in execution.
 
-## What it does today
+## The hard problem
 
-- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four fee
-  tiers: 1, 5, 30 or 100 basis points. Swaps can fix the input (the output rounds down) or the output (the input rounds
-  up). Each is one division at the end, rounded in the pool's favour, so a trader never receives more or pays less than
-  the exact curve.
-  An exact-input swap can be given a minimum output, and an exact-output swap a maximum input; outside it the swap is
-  refused and the pool left unchanged.
-- **Concentrated-liquidity pool** (`dexlab/amm/clmm.py`, math in `dexlab/amm/clmath.py`): liquidity providers place
-  positions on tick ranges (tick `t` is the price 1.0001^t). Prices are square roots in 64.96 fixed point. A swap walks
-  from tick to tick, adding or removing each crossed tick's liquidity. Fees are tracked as fee growth per unit of
-  liquidity, so each position earns its share of every step it was active in. Positions can be minted, burned and
-  collected. Every amount is one integer division rounded in the pool's favour: deposits and swap inputs up,
-  withdrawals, outputs and fees owed down. Swaps fix the input, with a minimum output; one that would run past the end
-  of the tick range is refused.
-- **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
-  a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
-  slot.
-- **Simulator and CLI** (`dexlab/sim.py`, `python -m dexlab`): generated traders quote, submit with a priority fee and a
-  slippage tolerance, and land some slots later. Each transaction is written to CSV with its quoted and realized output,
-  landing slot and status. A summary goes to stdout. A run is set by flags or by a JSON config (`--config`), which can
-  also set the priority-fee range, a window of surging demand and bids (a fee spike), and a liquidity provider
-  withdrawing a share of both reserves every slot (a drain). Trades are sized from the pool's current reserves, or
-  from its starting reserves so traders keep their size while a pool drains. A run uses either pool (`--pool
-  constant_product` or `--pool concentrated`). The concentrated pool starts at the same price with a full-range
-  position and four nested ranges: 1.5 times the depth at the price, using fewer tokens. `--prices-out` also
-  writes the pool's price (Y per X, nine decimals, exact) at the end of every slot.
-- **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): six named runs (calm, volatile,
-  liquidity drain, priority-fee spike, congested chain, and the default market on a concentrated pool), each with its
-  config, fills CSV and summary saved as golden outputs. `data/README.md` lists each seed and how to replay it.
-- **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
-  gives the same CSV byte for byte.
+Exact, deterministic simulation of DEX execution under contention.
 
-## What the tests check
+The AMM math has to match exact references to the last unit, with every rounding in the pool's favour, so that no
+sequence of trades can create value. The chain has to decide what lands from priority fees and compute limits, and the
+whole run, every inclusion decision and every fill, has to be reproducible byte for byte from a seed.
+
+## Approach
+
+- **Integer math with exact references.** Pools compute in integers, rounding once at the end in the pool's favour.
+  Tests compare them with exact rational arithmetic (`fractions.Fraction`) and with exact integer square roots. The
+  derivations are in `docs/math.md`.
+- **Seeded determinism.** All randomness comes from our own xoshiro256** generator, never `random`, so a seed replays a
+  run byte for byte on any Python version.
+- **Generated data with golden outputs.** Named scenarios are generated by `scripts/make_data.py` and committed with
+  their outputs. A test regenerates every file and compares it byte for byte.
+- **Property tests.** The no-free-value rule is checked over thousands of seeded swap sequences, plus a hypothesis
+  search when hypothesis is installed.
+- **Standard library only.** The simulator, the CLI and the viewer use nothing outside Python 3.12's standard library.
+- **A localhost viewer.** `app.py` serves the scenarios and new runs as plain HTML, reading only the files the simulator
+  wrote.
+
+## Goal
+
+A complete execution lab: three pool designs (constant product, concentrated liquidity and bins), a router that splits
+a swap across them, a chain with a leader schedule and full replay, generated market activity, and an analyzer that
+breaks each trade's cost into fee, price impact and movement while waiting. It should show where every unit of a
+trade's cost came from, exactly, for any seed.
+
+## Success criteria
+
+| Criterion | How it is checked | Status |
+|---|---|---|
+| Constant-product swaps equal the exact answer rounded in the pool's favour, within one unit | `tests/test_cpmm.py`: 12,000 exact-input and 5,000 exact-output swaps against `Fraction` | Met today |
+| No sequence of swaps creates value at the starting price | `tests/test_no_free_value.py` (6,000 seeded sequences, plus hypothesis), `tests/test_clmm.py` | Met today |
+| Concentrated-liquidity deposits, withdrawals, tick crossing and fees match exact references | `tests/test_clmm.py`: 10,000 generated positions | Met today |
+| Tick prices are the exact square root to within one unit of 2^-96 | `tests/test_clmath.py` | Met today |
+| The scheduler orders by priority fee within the compute limit, and expires what doesn't land | `tests/test_chain_and_sim.py` | Met today |
+| The same seed gives byte-identical runs | `tests/test_chain_and_sim.py`, `tests/test_data.py` | Met today |
+| Every generated scenario regenerates byte for byte, and the CLI replays each one | `tests/test_data.py` | Met today |
+| The viewer shows the simulator's exact numbers, and its Run form matches the CLI | `tests/test_viewer.py` | Met today |
+| A bin-based pool matches an exact reference on 100,000 random swaps | Roadmap milestone 1 | Roadmap |
+| The router is within 0.1% of a brute-force optimum on 10,000 swaps across 6 pools | Roadmap milestone 2 | Roadmap |
+| A whole run, every slot and inclusion decision, replays byte for byte | Roadmap milestone 3 | Roadmap |
+| Each trade's cost splits into fee, price impact and movement while waiting, adding up to its shortfall | Roadmap milestone 4 | Roadmap |
+| A Rust core passes the same tests, and the scheduler handles 50,000 transactions per second | Roadmap milestone 5 | Roadmap |
+
+### What the tests check
 
 - The rounding contract (`docs/math.md`): exact-input outputs are the exact answer rounded down, exact-output inputs
   the exact answer rounded up and the smallest input that reaches the output, on 5,000 random swaps each.
@@ -64,20 +86,68 @@ explained.
   pages carry exactly the numbers in `data/scenarios`, and large integers arrive as exact digits. Its Run form gives the
   same summary as the CLI for the same settings, and refuses bad settings with a message. The page loads nothing from
   outside.
-- Either pool runs through the simulator and CLI, deterministically. The per-slot price file has one exact price per slot, and
-  watching the slots doesn't change the run.
+- Either pool runs through the simulator and CLI, deterministically. The per-slot price file has one exact price per
+  slot, and watching the slots doesn't change the run.
 - Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
   and refuses any other fee.
 - A swap below its minimum output is refused and leaves the pool unchanged; bad pool inputs are refused.
 - The scheduler's fee ordering, tie-breaks, compute limit and expiry.
 - The same seed gives byte-identical runs, in-process and through the CLI; every fill meets its minimum output.
-- A config file round-trips through JSON and runs exactly like the same flags; a fee spike raises bids and submissions
-  only inside its window; a drain shrinks the pool while no single swap lowers k.
+- A config file round-trips through JSON and runs exactly like the same flags; a fee spike raises bids and the number of
+  transactions sent only inside its window; a drain shrinks the pool while no single swap lowers k.
 - Every file in `data/` regenerates byte for byte from `scripts/make_data.py`, the CLI replays each scenario from its
   config to the same fills and summary, and `data/` stays under 50 MB.
 - Shortfall rounds half to even exactly, and failed trades are counted in the landed mean at what they were offered.
 
-## Run it
+## What it does today
+
+- **Constant-product pool** (`dexlab/amm/cpmm.py`): x * y = k in exact integer math. Each pool has one of four fee
+  tiers: 1, 5, 30 or 100 basis points. Swaps can fix the input (the output rounds down) or the output (the input rounds
+  up). Each is one division at the end, rounded in the pool's favour, so a trader never receives more or pays less than
+  the exact curve. An exact-input swap can be given a minimum output, and an exact-output swap a maximum input; outside
+  it the swap is refused and the pool left unchanged.
+- **Concentrated-liquidity pool** (`dexlab/amm/clmm.py`, math in `dexlab/amm/clmath.py`): liquidity providers place
+  positions on tick ranges (tick `t` is the price 1.0001^t). Prices are square roots in 64.96 fixed point. A swap walks
+  from tick to tick, adding or removing each crossed tick's liquidity. Fees are tracked as fee growth per unit of
+  liquidity, so each position earns its share of every step it was active in. Positions can be minted, burned and
+  collected. Every amount is one integer division rounded in the pool's favour: deposits and swap inputs up,
+  withdrawals, outputs and fees owed down. Swaps fix the input, with a minimum output; one that would run past the end
+  of the tick range is refused.
+- **Slot-based chain** (`dexlab/chain.py`): each slot includes pending transactions by priority fee, highest first, up to
+  a compute limit. Ties break by submit slot, then id. A transaction that doesn't fit waits, and expires after its last
+  slot.
+- **Simulator and CLI** (`dexlab/sim.py`, `python -m dexlab`): generated traders quote, submit with a priority fee and a
+  slippage tolerance, and land some slots later. Each transaction is written to CSV with its quoted and realized output,
+  landing slot and status. A summary goes to stdout. A run is set by flags or by a JSON config (`--config`), which can
+  also set the priority-fee range, a window of surging demand and bids (a fee spike), and a liquidity provider
+  withdrawing a share of both reserves every slot (a drain). Trades are sized from the pool's current reserves, or
+  from its starting reserves so traders keep their size while a pool drains. A run uses either pool (`--pool
+  constant_product` or `--pool concentrated`). The concentrated pool starts at the same price with a full-range
+  position and four nested ranges: 1.5 times the depth at the price, using fewer tokens. `--prices-out` also
+  writes the pool's price (Y per X, nine decimals, exact) at the end of every slot.
+- **Generated scenarios** (`data/scenarios/`, made by `scripts/make_data.py`): six named runs (calm, volatile,
+  liquidity drain, priority-fee spike, congested chain, and the default market on a concentrated pool), each with its
+  config, fills CSV, per-slot prices and summary saved as golden outputs. `data/README.md` lists each seed and how to
+  replay it.
+- **Results viewer** (`app.py`, page in `dexlab/viewer/`): a localhost page listing every scenario's numbers, a page
+  per scenario with a price chart and its transactions, and a form to run the simulator. It computes nothing itself.
+- **Deterministic:** the random numbers come from our own xoshiro256** generator rather than `random`, so the same seed
+  gives the same CSV byte for byte.
+
+## Quick start
+
+The repo uses one virtualenv, `.venv`, on Python 3.12, and every command runs with `.venv/bin/python`. Create it once
+(the only command that names another interpreter):
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --no-index --only-binary=:all: --find-links vendor/wheels pytest hypothesis
+```
+
+The wheels in `vendor/wheels` are built for Linux x86_64 and Python 3.12. The hypothesis wheel contains compiled Linux
+code, so on other platforms install pytest alone; the hypothesis test then shows as skipped, with the reason.
+
+Run a simulation:
 
 ```bash
 .venv/bin/python -m dexlab run --seed 1 --slots 500 --traders 40 --out fills.csv   # add --fee-bps 1|5|30|100 (default 30)
@@ -86,56 +156,62 @@ explained.
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | .venv/bin/python -m dexlab quote
 ```
 
-A concentrated-pool run can also record `failed_liquidity`: the swap would have run the price off the end of the tick
-range. `landing_out` in the CSV is what the pool offered when the transaction landed. A `filled` transaction received it; a
-`failed_min_out` one was refused because it was below `min_out`. `shortfall_bps` is how far `landing_out` fell below the
-quote, rounded half to even: positive is worse than quoted, negative means the pool moved in the trader's favour. The
-summary gives the mean shortfall of fills alone and of every landed transaction. The second is the honest one, because the
-trades that moved most against the trader fail their minimum and would otherwise drop out of the average.
-
-## See it
+Open the viewer:
 
 ```bash
 .venv/bin/python app.py          # then open http://127.0.0.1:8765
 ```
 
-A local results viewer, standard library only, serving one plain HTML page with no outside resources:
+Run the tests (66 tests; the hypothesis one is skipped where hypothesis isn't installed):
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/python -m unittest discover -s tests -t .     # the same tests, with the standard library alone
+```
+
+### Reading the output
+
+`landing_out` in the CSV is what the pool offered when the transaction landed. A `filled` transaction received it; a
+`failed_min_out` one was refused because it was below `min_out`. A concentrated-pool run can also record
+`failed_liquidity`: the swap would have run the price off the end of the tick range. `shortfall_bps` is how far
+`landing_out` fell below the quote, rounded half to even: positive is worse than quoted, negative means the pool moved in
+the trader's favour. The summary gives the mean shortfall of fills alone and of every landed transaction. The second is
+the honest one, because the trades that moved most against the trader fail their minimum and would otherwise drop out of
+the average.
+
+### The viewer
 
 - **All scenarios:** every scenario in `data/scenarios` in one table: transactions, filled, failed min-out, expired,
   and the mean shortfall in bps (over all landed trades, and over fills only).
 - **A scenario:** its summary and config, a chart of the pool price at the end of each slot with a mark wherever a fill
   landed, and its first 200 transactions.
-- **Run:** a form for seed, slots, traders, pool type and fee tier. It runs the CLI above into a temporary folder and
-  shows that run the same way.
+- **Run:** a form for seed, slots, traders, pool type and fee tier. It runs the CLI into a temporary folder and shows
+  that run the same way.
 
-The viewer computes nothing itself; every number is read from the files the simulator wrote. Integers too large for
-JavaScript, such as k, are shown as exact digits. It shows results only: the cost breakdown, depth view and slot
-timeline are the execution analyzer, on the roadmap.
+Every number is read from the files the simulator wrote. Integers too large for JavaScript, such as k, are shown as
+exact digits. The page loads nothing from outside. It shows results only: the cost breakdown, depth view and slot
+timeline belong to the execution analyzer, on the roadmap.
 
-Each repo uses exactly one virtualenv, `.venv`, on Python 3.12, and every command runs with `.venv/bin/python`.
-Create it once (the only command that names another interpreter):
+## Project layout
 
-```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install --no-index --only-binary=:all: --find-links vendor/wheels pytest hypothesis
 ```
-
-## Test it (offline)
-
-The code and the tests use only the Python standard library, so they run with no install and no network:
-
-```bash
-.venv/bin/python -m unittest discover -s tests -t .
+app.py              the localhost results viewer
+dexlab/amm/         the pools: constant product (cpmm.py), concentrated liquidity (clmm.py, clmath.py)
+dexlab/chain.py     the slot scheduler: priority fees, compute limit, expiry
+dexlab/sim.py       generated traders through the chain; fills, prices and summary
+dexlab/rng.py       the seeded xoshiro256** generator
+dexlab/viewer/      the viewer's HTML page, with its own CSS and JavaScript
+data/scenarios/     six generated scenarios with golden outputs (see data/README.md)
+docs/math.md        the derivations: rounding contract, no free value, concentrated liquidity, fee growth
+scripts/            make_data.py (regenerates data/), vendor_wheels.sh (refreshes vendor/wheels)
+tests/              the test suite and the exact references
+vendor/wheels/      pytest and hypothesis wheels for the offline Linux machine
 ```
-
-pytest runs the same tests (`.venv/bin/python -m pytest`). The repo carries the wheels for pytest and hypothesis and
-their dependencies in `vendor/wheels`, built for Linux x86_64 and Python 3.12, so the install above works on the offline
-desktop. (The hypothesis wheel contains compiled Linux code, so it won't install on other platforms; there its test
-shows as skipped, with the reason.) `scripts/vendor_wheels.sh` refreshes the wheels, on a machine with internet.
 
 ## Roadmap
 
-Next, in order. Each milestone is done when its bar is met and tested.
+Next, in order. Each milestone is three or more hours of work, finished and tested before the next, and done when its
+bar is met.
 
 1. **Bin-based pool:** liquidity in discrete price bins, with a per-bin fee and a variable fee. *Bar:* 100,000 random
    swaps match a `Fraction` reference, always rounded in the pool's favour, and no sequence of swaps creates value.
@@ -151,6 +227,14 @@ Next, in order. Each milestone is done when its bar is met and tested.
 5. **Rust core:** the pools and the scheduler in Rust (standard library only), called from Python over JSON lines or
    `ctypes`. *Bar:* the same tests pass against it, and the scheduler handles 50,000 transactions per second.
 
+## Stack and limits
+
+- Python 3.12, standard library only, for the pools, chain, simulator, CLI and viewer.
+- pytest and hypothesis for tests, vendored as wheels in `vendor/wheels`.
+- Runs fully offline on one Linux machine: no network, no Docker, no GPU, no database server.
+- All data is generated from a seed. There is no real chain, exchange or market data, and no wallets or keys.
+- Rust, standard library only, is planned for the core (roadmap milestone 5).
+
 ## License
 
-MIT, see `LICENSE`.
+MIT. Copyright (c) 2026 Trenton Creamer. See `LICENSE`.

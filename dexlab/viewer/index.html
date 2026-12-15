@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEX lab results</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1c1d1f; --muted: #686b70; --line: #dcdddf;
+    --accent: #2f5fd0; --price: #2f5fd0; --fill: #c2410c; --bad: #b42318;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151618; --panel: #1d1f22; --text: #e8e9eb; --muted: #9a9ea5; --line: #33363b;
+            --accent: #7ea2ff; --price: #7ea2ff; --fill: #fb923c; --bad: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  header h1 { font-size: 20px; margin: 0; }
+  header a { color: var(--accent); text-decoration: none; }
+  h2 { font-size: 16px; margin: 28px 0 10px; }
+  p.note { color: var(--muted); margin: 6px 0 0; max-width: 75ch; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  th:first-child, td:first-child { text-align: left; }
+  td a { color: var(--accent); text-decoration: none; }
+  td a:hover { text-decoration: underline; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 8px 24px; }
+  .kv div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .kv span:first-child { color: var(--muted); white-space: nowrap; }
+  .kv span:last-child { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+  form.run { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  form.run label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  form.run input, form.run select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); width: 9em; }
+  form.run select[name=pool] { width: 13em; }
+  button { font: inherit; padding: 7px 16px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .chart-wrap { position: relative; }
+  canvas { display: block; width: 100%; height: 320px; }
+  .legend { display: flex; gap: 18px; color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  #tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; font-size: 13px; font-variant-numeric: tabular-nums; display: none; }
+  .error { color: var(--bad); }
+  .status-filled { color: inherit; }
+  .status-failed_min_out, .status-expired, .status-failed_liquidity { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>DEX lab results</h1><a href="/">All scenarios</a></header>
+  <div id="app"></div>
+</main>
+<script id="data" type="application/json">__PAGE_DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const app = document.getElementById("app");
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+// Numbers too big for JavaScript arrive as strings of exact digits (see app.py, exact_for_js): group them by hand.
+const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const fmt = (v) => (v === null || v === undefined || v === "") ? "–"
+  : typeof v === "number" ? v.toLocaleString("en-US", { maximumFractionDigits: 3 })
+  : /^-?\d+$/.test(String(v)) ? group(String(v)) : String(v);
+
+function table(columns, rows, cell) {
+  const head = el("tr", {}, ...columns.map(([, label]) => el("th", {}, label)));
+  const body = rows.map((r) => el("tr", {}, ...columns.map(([key]) => cell(r, key))));
+  return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
+}
+
+function runForm() {
+  const tiers = (DATA.fee_tiers || [1, 5, 30, 100]);
+  const pools = (DATA.pool_types || ["constant_product", "concentrated"]);
+  const form = el("form", { class: "run", method: "post", action: "/run" },
+    el("label", {}, "Seed", el("input", { name: "seed", type: "number", min: "0", value: "1", required: "" })),
+    el("label", {}, "Slots", el("input", { name: "slots", type: "number", min: "1", max: "2000", value: "300", required: "" })),
+    el("label", {}, "Traders", el("input", { name: "traders", type: "number", min: "1", max: "200", value: "20", required: "" })),
+    el("label", {}, "Pool", el("select", { name: "pool" }, ...pools.map((p) => el("option", { value: p }, p.replace("_", " "))))),
+    el("label", {}, "Fee tier (bps)", el("select", { name: "fee_bps" },
+      ...tiers.map((t) => { const o = el("option", { value: t }, t); if (t === 30) o.selected = true; return o; }))),
+    el("button", { type: "submit" }, "Run"));
+  form.addEventListener("submit", () => { const b = form.querySelector("button"); b.disabled = true; b.textContent = "Running…"; });
+  return el("div", { class: "panel" }, form,
+    el("p", { class: "note" }, "Runs the simulator's CLI with these settings into a temporary folder and shows the result here."));
+}
+
+function home() {
+  app.append(el("p", { class: "note" },
+    "Every scenario in data/scenarios, as the simulator wrote it. Shortfall is how far what the pool offered at landing fell below the quote; " +
+    "the landed mean includes trades refused for falling below their minimum, so it isn't flattered by leaving them out."));
+  app.append(el("h2", {}, "Scenarios"));
+  const cols = [["name", "Scenario"], ["transactions", "Transactions"], ["filled", "Filled"], ["failed_min_out", "Failed min-out"],
+    ["expired", "Expired"], ["mean_shortfall_bps_landed", "Mean shortfall, bps (landed)"], ["mean_shortfall_bps_filled", "(fills only)"]];
+  app.append(el("div", { class: "panel" }, table(cols, DATA.scenarios, (r, k) =>
+    el("td", {}, k === "name" ? el("a", { href: "/scenario/" + encodeURIComponent(r.name) }, r.name.replaceAll("_", " ")) : fmt(r[k])))));
+  app.append(el("h2", {}, "Run the simulator"), runForm());
+}
+
+function kv(obj) {
+  const box = el("div", { class: "kv" });
+  for (const [k, v] of Object.entries(obj)) {
+    const shown = (v && typeof v === "object") ? Object.entries(v).map(([a, b]) => a + " " + fmt(b)).join(", ") : fmt(v);
+    box.append(el("div", {}, el("span", {}, k.replaceAll("_", " ")), el("span", {}, shown)));
+  }
+  return box;
+}
+
+function chart(prices, fillSlots) {
+  const wrap = el("div", { class: "chart-wrap" });
+  const canvas = el("canvas", { "aria-label": "Pool price over slots, with a mark at each fill" });
+  const tip = el("div", { id: "tip" });
+  wrap.append(canvas, tip);
+  const xs = prices.map((p) => p[0]);
+  const ys = prices.map((p) => parseFloat(p[1]));  // for drawing only; the exact value is in the tooltip
+  const priceAt = new Map(prices.map((p) => [p[0], p[1]]));
+
+  function draw() {
+    const css = getComputedStyle(document.documentElement);
+    const color = (n) => css.getPropertyValue(n).trim();
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!xs.length) return;
+    const pad = { l: 78, r: 12, t: 12, b: 28 };
+    const x0 = xs[0], x1 = Math.max(xs[xs.length - 1], x0 + 1);
+    let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (y1 === y0) { y0 -= 1; y1 += 1; }
+    const span = y1 - y0; y0 -= span * 0.05; y1 += span * 0.05;
+    const X = (s) => pad.l + (s - x0) / (x1 - x0) * (w - pad.l - pad.r);
+    const Y = (v) => pad.t + (1 - (v - y0) / (y1 - y0)) * (h - pad.t - pad.b);
+    ctx.font = "12px system-ui, sans-serif"; ctx.fillStyle = color("--muted"); ctx.strokeStyle = color("--line"); ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const v = y0 + (y1 - y0) * i / 4, y = Y(v);
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(v.toFixed(4), pad.l - 8, y);
+    }
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= 4; i++) {
+      const s = Math.round(x0 + (x1 - x0) * i / 4);
+      ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
+      ctx.fillText("slot " + s, X(s), h - pad.b + 8);
+    }
+    ctx.fillStyle = color("--fill"); ctx.globalAlpha = 0.45;
+    for (const s of fillSlots) { const p = priceAt.get(s); if (p !== undefined) { ctx.beginPath(); ctx.arc(X(s), Y(parseFloat(p)), 2.5, 0, 7); ctx.fill(); } }
+    ctx.globalAlpha = 1; ctx.strokeStyle = color("--price"); ctx.lineWidth = 1.6; ctx.beginPath();
+    xs.forEach((s, i) => (i ? ctx.lineTo(X(s), Y(ys[i])) : ctx.moveTo(X(s), Y(ys[i])))); ctx.stroke();
+    canvas.onmousemove = (e) => {
+      const r = canvas.getBoundingClientRect();
+      const s = Math.round(x0 + (e.clientX - r.left - pad.l) / (w - pad.l - pad.r) * (x1 - x0));
+      if (!priceAt.has(s)) { tip.style.display = "none"; return; }
+      const n = fillSlots.filter((f) => f === s).length;
+      tip.textContent = "slot " + s + " · price " + priceAt.get(s) + (n ? " · " + n + " fill" + (n > 1 ? "s" : "") : "");
+      tip.style.display = "block";
+      tip.style.left = Math.min(e.clientX - r.left + 12, w - tip.offsetWidth) + "px"; tip.style.top = (e.clientY - r.top - 34) + "px";
+    };
+    canvas.onmouseleave = () => { tip.style.display = "none"; };
+  }
+  requestAnimationFrame(draw);
+  window.addEventListener("resize", draw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  return el("div", { class: "panel" }, wrap,
+    el("div", { class: "legend" }, el("span", {}, el("i", { style: "background:var(--price)" }), "pool price at the end of each slot (Y per X)"),
+      el("span", {}, el("i", { style: "background:var(--fill)" }), "a fill landed in that slot")));
+}
+
+function runPage() {
+  document.title = DATA.name + " · DEX lab results";
+  app.append(el("h2", {}, DATA.name.replaceAll("_", " ")));
+  app.append(el("div", { class: "panel" }, kv(DATA.summary)));
+  app.append(el("h2", {}, "Pool price over slots"), chart(DATA.prices, DATA.fill_slots));
+  const shown = DATA.fills.length;
+  app.append(el("h2", {}, "Transactions" + (DATA.fills_total > shown ? " (first " + shown + " of " + DATA.fills_total.toLocaleString("en-US") + ")" : "")));
+  const cols = Object.keys(DATA.fills[0] || {}).map((k) => [k, k.replaceAll("_", " ")]);
+  app.append(el("div", { class: "panel" }, table(cols, DATA.fills, (r, k) =>
+    el("td", k === "status" ? { class: "status-" + r[k] } : {}, r[k] === "" ? "–" : r[k]))));
+  app.append(el("h2", {}, "Config"), el("div", { class: "panel" }, kv(DATA.config)));
+  app.append(el("h2", {}, "Run the simulator"), runForm());
+}
+
+if (DATA.view === "home") home();
+else if (DATA.view === "run") runPage();
+else app.append(el("p", { class: "error" }, DATA.message || "Something went wrong."), el("p", {}, el("a", { href: "/" }, "Back to all scenarios")));
+</script>
+</body>
+</html>

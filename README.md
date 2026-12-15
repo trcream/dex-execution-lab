@@ -60,6 +60,10 @@ explained.
   - every position's fees equal its exact share of each step's fee, less under 2 units, and never more in total;
   - swap output never beats an exact walk of the same swap, and is within a few units of input of it;
   - quotes match swaps and change nothing, no sequence of swaps gains value, and every position can always withdraw.
+- The viewer (`tests/test_viewer.py`) starts on a free port and from `python app.py`. Its home and scenario pages
+  carry exactly the numbers in `data/scenarios`, and large integers arrive as exact digits. Its Run form gives the
+  same summary as the CLI for the same settings, and refuses bad settings with a message. The page loads nothing from
+  outside.
 - Either pool runs through the simulator and CLI, deterministically. The per-slot price file has one exact price per slot, and
   watching the slots doesn't change the run.
 - Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI runs each tier
@@ -88,6 +92,25 @@ range. `landing_out` in the CSV is what the pool offered when the transaction la
 quote, rounded half to even: positive is worse than quoted, negative means the pool moved in the trader's favour. The
 summary gives the mean shortfall of fills alone and of every landed transaction. The second is the honest one, because the
 trades that moved most against the trader fail their minimum and would otherwise drop out of the average.
+
+## See it
+
+```bash
+python3 app.py          # then open http://127.0.0.1:8765
+```
+
+A local results viewer, standard library only, serving one plain HTML page with no outside resources:
+
+- **All scenarios:** every scenario in `data/scenarios` in one table: transactions, filled, failed min-out, expired,
+  and the mean shortfall in bps (over all landed trades, and over fills only).
+- **A scenario:** its summary and config, a chart of the pool price at the end of each slot with a mark wherever a fill
+  landed, and its first 200 transactions.
+- **Run:** a form for seed, slots, traders, pool type and fee tier. It runs the CLI above into a temporary folder and
+  shows that run the same way.
+
+The viewer computes nothing itself; every number is read from the files the simulator wrote. Integers too large for
+JavaScript, such as k, are shown as exact digits. It shows results only: the cost breakdown, depth view and slot
+timeline are the execution analyzer, on the roadmap.
 
 ## Test it (offline)
 

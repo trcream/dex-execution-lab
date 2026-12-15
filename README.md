@@ -19,9 +19,9 @@ which is why something that works on paper can lose money live.
 
 Simulating DEX execution under contention, exactly and deterministically.
 
-The pool math has to agree with an exact reference to the last unit, and every rounding has to go the pool's way, or
-some sequence of trades will create value out of nothing. The chain has to decide what lands from priority fees and
-compute limits. And the whole run, every inclusion and every fill, has to come out identical from the same seed.
+The pool math has to match an exact reference to the last unit and always round the pool's way, otherwise some
+sequence of trades creates value out of nothing. On top of that, the chain decides what lands from priority fees and
+compute limits, and a whole run has to come out identical from the same seed.
 
 ## Approach
 
@@ -40,7 +40,7 @@ compute limits. And the whole run, every inclusion and every fill, has to come o
 
 Three pool designs (constant product, concentrated liquidity and bins), a router that splits a swap across them, a chain
 with a leader schedule and full replay, generated market activity, and an analyzer that splits every trade's cost into
-fee, price impact and price movement while it waited. Pick a seed and you can see where each unit of cost came from.
+fee, price impact and price movement while it waited.
 
 ## Success criteria
 
@@ -62,23 +62,14 @@ fee, price impact and price movement while it waited. Pick a seed and you can se
 
 ### More on the tests
 
-The table covers the main checks. A few details it leaves out:
+A few things the table doesn't show:
 
-- Exact-output swaps charge the smallest input that reaches the output. Exact-input outputs are also checked through
-  the CLI's `quote` command.
-- The no-free-value test covers both directions, exact input and output, and every fee tier. It includes tiny pools,
-  where rounding matters most. The hypothesis search is set to `derandomize=True` so it runs the same way every time.
-- k never falls over 5,000 random swaps, and a round trip from X to Y and back never returns more than you paid.
-- For concentrated liquidity, swap steps never overpay or overshoot their target. Each position's fees come within 2
-  units of its exact share and never add up to more than was charged. A swap's output never beats an exact walk of the
-  same swap, quotes match swaps without changing anything, and every position can always withdraw.
-- Every fee tier matches the reference, a higher tier never pays more for the same swap, and the CLI refuses any fee
-  that isn't a tier. A swap below its minimum output is refused and the pool is left alone.
-- A JSON config runs the same as the equivalent flags. A fee spike only raises bids and traffic inside its window. A
-  drain shrinks the pool, but no single swap ever lowers k.
-- Shortfall is rounded half to even, and failed trades count toward the landed average at what they were offered.
-- The viewer starts from `.venv/bin/python app.py`, refuses bad Run settings with a message, shows numbers too big for
-  JavaScript as their full digits, and loads nothing from outside.
+- An exact-output swap charges the smallest input that reaches the output, not just any input that does.
+- Each concentrated-liquidity position's fees come within 2 units of its exact share, the total paid out never exceeds
+  what was charged, and every position can always withdraw.
+- Failed trades count toward the landed shortfall average at what they were offered, so it can't look better than it
+  was.
+- The hypothesis search uses `derandomize=True`, so it runs the same cases every time.
 
 ## What it does today
 
@@ -95,15 +86,11 @@ The table covers the main checks. A few details it leaves out:
 - `dexlab/chain.py` is the slot scheduler. Each slot takes pending transactions by priority fee, highest first, until
   the compute limit is used up. Ties go to the earlier submit slot, then the lower id. Anything that doesn't fit waits,
   and expires after its last slot.
-- `dexlab/sim.py` and the CLI (`python -m dexlab`) run generated traders. Each one quotes, submits with a priority fee
-  and a slippage limit, and lands some slots later. Every transaction goes into a CSV with its quoted and realized
-  output, landing slot and status, and a summary prints to stdout. You can set a run with flags or a JSON config
-  (`--config`). The config can also set the priority-fee range, a fee spike (a window where demand and bids jump), and
-  a drain (a liquidity provider pulling a share of both reserves every slot). Trade sizes come from the pool's current
-  reserves, or from its starting reserves so traders keep their size while the pool drains. `--pool` picks
-  `constant_product` or `concentrated`. The concentrated pool starts at the same price with a full-range position plus
-  four nested ranges, which gives 1.5x the depth at the price with fewer tokens. `--prices-out` writes the pool price
-  (Y per X, nine decimals) at the end of every slot.
+- `dexlab/sim.py` runs generated traders through the chain. Each one quotes, submits with a priority fee and a
+  slippage limit, and lands some slots later. Every transaction goes into a CSV with its quoted and realized output,
+  landing slot and status, and a summary prints at the end.
+- A run can use either pool, and can include a fee spike (a window where demand and bids jump) or a drain (a
+  liquidity provider pulling a share of both reserves every slot).
 - `data/scenarios/` holds six generated runs: calm, volatile, liquidity drain, priority-fee spike, congested chain, and
   the default market on a concentrated pool. Each has its config, fills, per-slot prices and summary. `data/README.md`
   lists the seeds and how to replay them.
@@ -130,6 +117,11 @@ Run a simulation:
 .venv/bin/python -m dexlab run --config my_config.json --out fills.csv     # any SimConfig field, as JSON
 echo '[{"reserve_in":1000000,"reserve_out":1000000,"amount_in":1000,"fee_bps":30}]' | .venv/bin/python -m dexlab quote
 ```
+
+`--fee-bps` picks the tier and `--pool` picks `constant_product` or `concentrated`. `--prices-out prices.csv` also
+writes the pool price (Y per X, nine decimals) after every slot. A `--config` file can set anything in `SimConfig`,
+including the priority-fee range, a fee spike, a drain, and `size_from_start_reserves`, which keeps trade sizes fixed
+while a pool drains. The concentrated pool's starting layout is described in `docs/math.md`.
 
 Open the viewer:
 
@@ -184,22 +176,21 @@ vendor/wheels/      pytest and hypothesis wheels for an offline Linux machine
 
 ## Roadmap
 
-In order. Each milestone is at least three hours of work, finished and tested before the next one starts, and done when
-it meets its bar.
+In order. Each milestone is at least three hours of work, finished and tested before the next one starts.
 
-1. **Bin-based pool.** Liquidity in discrete price bins, with a per-bin fee and a variable fee. Bar: 100,000 random
-   swaps match a `Fraction` reference, always rounded the pool's way, and no sequence of swaps creates value.
-2. **Router.** Split one swap across several pools of different designs, including multi-hop routes. Bar: on 10,000
-   generated swaps across 6 pools, the split is within 0.1% of a brute-force optimum and never worse than the best
-   single pool.
-3. **Chain replay.** A leader schedule, per-transaction compute requests, and dropped transactions. Bar: the same seed
-   reproduces every slot and every inclusion decision of a whole run, byte for byte.
+1. **Bin-based pool.** Liquidity in discrete price bins, with a per-bin fee and a variable fee. It's done when 100,000
+   random swaps match a `Fraction` reference, always rounded the pool's way, and no sequence of swaps creates value.
+2. **Router.** Split one swap across several pools of different designs, including multi-hop routes. It's done when,
+   on 10,000 generated swaps across 6 pools, the split is within 0.1% of a brute-force optimum and never worse than the
+   best single pool.
+3. **Chain replay.** A leader schedule, per-transaction compute requests, and dropped transactions. It's done when the
+   same seed reproduces every slot and every inclusion decision of a whole run, byte for byte.
 4. **Execution analyzer.** Generated arbitrage traders, noise traders and liquidity providers, plus a localhost
-   dashboard (plain HTML and JavaScript) with pool depth, a slot timeline and each trade's cost. Bar: for every trade,
-   quoted vs realized price, landing delay, and a cost split into fee, price impact and movement while waiting that
-   adds up to its total shortfall.
+   dashboard (plain HTML and JavaScript) with pool depth, a slot timeline and each trade's cost. It's done when every
+   trade shows quoted vs realized price, landing delay, and a cost split into fee, price impact and movement while
+   waiting that adds up to its total shortfall.
 5. **Rust core.** The pools and scheduler in Rust (standard library only), called from Python over JSON lines or
-   `ctypes`. Bar: the same tests pass against it, and the scheduler handles 50,000 transactions per second.
+   `ctypes`. It's done when the same tests pass against it and the scheduler handles 50,000 transactions per second.
 
 ## Stack and limits
 

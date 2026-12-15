@@ -234,6 +234,16 @@ the constant-product pool, no sequence of swaps gains value at the starting pric
 also check that after any swaps every position can withdraw everything and collect its fees without the pool's balance
 of either token going negative.
 
+## The simulator's starting layout
+
+When a run uses the concentrated pool (`--pool concentrated`), it starts at the same price as the constant-product pool
+would, `reserve_y / reserve_x`. Let `D = sqrt(reserve_x * reserve_y)`, the constant-product pool's liquidity. One
+position covers the full tick range with `D / 2`, and four nested ranges around the price, 10, 40, 160 and 640 tick
+spacings each side, add `D / 4` each. At the starting price all five are in range, so the active liquidity is
+`1.5 * D`. Further out only the full-range position is left, at `D / 2`. Narrow ranges need far fewer tokens per unit of
+liquidity, so at the 30 bps tier the whole layout holds about 82% of the constant-product pool's tokens. The layout is
+`concentrated_pool` in `dexlab/sim.py`, and `tests/test_chain_and_sim.py` checks the liquidity at the price.
+
 ## Rounding contract for the concentrated pool
 
 Every result is one division, rounded in the pool's favour:
